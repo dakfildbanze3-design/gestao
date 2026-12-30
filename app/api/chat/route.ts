@@ -1,54 +1,135 @@
-import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAuthenticatedRequest } from "@/lib/serverAuth";
+import {
+  CANDIDATE_MODELS,
+  checkUserRateLimit,
+  getGeminiClient,
+} from "@/lib/geminiServer";
+import {
+  executeServerToolCall,
+  getAiFunctionTools,
+  type StagedActionsBundle,
+  type ToolMemoryUpdate,
+} from "@/lib/aiTools";
 
-const CANDIDATE_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
-];
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
 
-function parseJSONSafely(str: string) {
-  let cleaned = str.trim();
-  cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const firstBrace = cleaned.indexOf("{");
-    const lastBrace = cleaned.lastIndexOf("}");
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      const substring = cleaned.substring(firstBrace, lastBrace + 1).replace(/,\s*([}\]])/g, "$1");
-      try {
-        return JSON.parse(substring);
-      } catch {
-        return null;
-      }
-    }
-    return null;
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/webm",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+  "audio/aac",
+  "audio/m4a",
+  "audio/x-m4a",
+]);
+
+const ALLOWED_TEXT_DOC_MIME_TYPES = new Set([
+  "text/plain",
+  "text/csv",
+  "application/csv",
+]);
+
+const MAX_MESSAGE_LENGTH = 4000;
+const MAX_SUMMARY_LENGTH = 2500;
+const MAX_HISTORY_ITEMS = 15;
+const MAX_HISTORY_TEXT_LENGTH = 1500;
+const MAX_ATTACHMENT_BASE64_LENGTH = 8_000_000; // ~6MB binary
+
+function cleanTextField(value: unknown, maxLen: number, keepNewlines = false): string {
+  if (typeof value !== "string") return "";
+  const stripped = keepNewlines
+    ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    : value.replace(/[\u0000-\u001F\u007F]/g, " ");
+  return stripped.trim().slice(0, maxLen);
+}
+
+function asSafeNumber(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function sanitizeBusinessContext(raw: unknown) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const c = raw as Record<string, unknown>;
+
+  const allProducts = Array.isArray(c.allProducts)
+    ? c.allProducts.slice(0, 50).map((p) => {
+        const item = p && typeof p === "object" ? (p as Record<string, unknown>) : {};
+        return {
+          id: cleanTextField(item.id, 64),
+          name: cleanTextField(item.name, 120),
+          category: cleanTextField(item.category, 60),
+          quantity: asSafeNumber(item.quantity),
+          salePrice: asSafeNumber(item.salePrice),
+          purchasePrice: asSafeNumber(item.purchasePrice),
+          unit: cleanTextField(item.unit, 20),
+        };
+      })
+    : [];
+
+  return {
+    userName: cleanTextField(c.userName, 80),
+    businessName: cleanTextField(c.businessName, 100),
+    currency: cleanTextField(c.currency, 32) || "MT",
+    totalProducts: asSafeNumber(c.totalProducts),
+    totalStockItems: asSafeNumber(c.totalStockItems),
+    lowStockCount: asSafeNumber(c.lowStockCount),
+    totalIncome: asSafeNumber(c.totalIncome),
+    totalExpenses: asSafeNumber(c.totalExpenses),
+    netBalance: asSafeNumber(c.netBalance),
+    pendingDebtsToReceive: asSafeNumber(c.pendingDebtsToReceive),
+    pendingDebtsToPay: asSafeNumber(c.pendingDebtsToPay),
+    sampleProducts: allProducts.slice(0, 25),
+  };
+}
+
+function getToolStatusLabel(toolName: string): string {
+  switch (toolName) {
+    case "search_products":
+      return "A consultar o catálogo completo no estoque...";
+    case "query_transactions":
+      return "A analisar histórico de vendas e despesas...";
+    case "query_debts":
+      return "A verificar dívidas e contas a pagar...";
+    case "get_business_alerts":
+      return "A auditar alertas de margem, estoque e vencimentos...";
+    case "update_long_term_memory":
+      return "A guardar preferências do negócio...";
+    case "propose_business_actions":
+      return "A estruturar ações no sistema...";
+    default:
+      return "A consultar dados do negócio...";
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || !apiKey.trim() || apiKey === "MY_GEMINI_API_KEY") {
+    const ai = getGeminiClient();
+    if (!ai) {
       return NextResponse.json(
         {
           error: "A chave GEMINI_API_KEY não está configurada no servidor.",
-          text: "• **Configuração de IA Necessária**: A chave `GEMINI_API_KEY` não está configurada. Por favor, adicione sua chave nas configurações (Settings -> Secrets) do aplicativo para habilitar o assistente de IA.",
+          text: "• **Configuração de IA Necessária**: A chave `GEMINI_API_KEY` não está configurada. Adicione a chave em Settings -> Secrets para habilitar o assistente.",
         },
         { status: 500 }
       );
     }
 
-    // Verify Supabase JWT instead of trusting userId from request body
     const auth = await verifyAuthenticatedRequest(req);
     if (!auth.user || !auth.supabase) {
       return NextResponse.json(
         {
           error: auth.error || "Acesso não autorizado.",
-          text: `• **Acesso Restrito**: ${auth.error || "Apenas utilizadores autenticados podem conversar com a IA e dar comandos ao sistema."}`,
+          text: `• **Acesso Restrito**: ${auth.error || "Apenas utilizadores autenticados podem conversar com a IA."}`,
           actions: [],
         },
         { status: auth.status || 401 }
@@ -58,244 +139,713 @@ export async function POST(req: NextRequest) {
     const { user, supabase } = auth;
     const userId = user.id;
 
-    const { message, image, context, history, summary, longTermMemory, sessionId } = await req.json();
-
-    if ((!message || !String(message).trim()) && !image?.data) {
+    // Rate limiting: max 30 chat requests per 10 minutes per user
+    const rateCheck = checkUserRateLimit(userId, "chat", 30, 10 * 60 * 1000);
+    if (!rateCheck.allowed) {
       return NextResponse.json(
-        { error: "Mensagem ou anexo obrigatório.", text: "Envie uma mensagem ou anexe uma imagem." },
+        {
+          error: `Limite de requisições atingido. Aguarde ${rateCheck.retryAfterSec}s.`,
+          text: `• **Limite Temporário Atingido**: Envie novas mensagens dentro de ${rateCheck.retryAfterSec} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateCheck.retryAfterSec) },
+        }
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo JSON inválido.", text: "Formato da requisição inválido." },
         { status: 400 }
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Corpo da requisição inválido.", text: "Formato da requisição inválido." },
+        { status: 400 }
+      );
+    }
 
-    let dbHistoryTurns = "";
+    const body = rawBody as Record<string, unknown>;
+    const rawMessage = body.message;
+    if (rawMessage !== undefined && rawMessage !== null && typeof rawMessage !== "string") {
+      return NextResponse.json(
+        { error: "Campo message inválido.", text: "A mensagem enviada é inválida." },
+        { status: 400 }
+      );
+    }
+
+    if (typeof rawMessage === "string" && rawMessage.length > MAX_MESSAGE_LENGTH) {
+      return NextResponse.json(
+        {
+          error: `A mensagem excede o limite de ${MAX_MESSAGE_LENGTH} caracteres.`,
+          text: `A mensagem é muito longa. Reduza para no máximo ${MAX_MESSAGE_LENGTH} caracteres.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const safeMessage = cleanTextField(rawMessage, MAX_MESSAGE_LENGTH, true);
+    const safeSessionId = cleanTextField(body.sessionId, 128) || null;
+    const wantsStream = Boolean(body.stream);
+
+    // Support both new `attachment` and legacy `image` payload
+    const rawAttachment = body.attachment ?? body.image;
+    let attachmentKind: "image" | "audio" | "pdf" | "text_doc" | null = null;
+    let attachmentMime = "";
+    let attachmentBase64 = "";
+    let attachmentName = "anexo";
+    let decodedTextDocument = "";
+
+    if (rawAttachment !== undefined && rawAttachment !== null) {
+      if (typeof rawAttachment !== "object" || Array.isArray(rawAttachment)) {
+        return NextResponse.json(
+          { error: "Anexo inválido.", text: "O anexo enviado tem formato inválido." },
+          { status: 400 }
+        );
+      }
+
+      const attObj = rawAttachment as Record<string, unknown>;
+      const rawMime = typeof attObj.mimeType === "string" ? attObj.mimeType.trim().toLowerCase() : "";
+      const normalizedMime = rawMime.split(";")[0].trim();
+      const data = typeof attObj.data === "string" ? attObj.data.trim() : "";
+      attachmentName = cleanTextField(attObj.name, 120) || "anexo";
+
+      if (data) {
+        if (data.length > MAX_ATTACHMENT_BASE64_LENGTH) {
+          return NextResponse.json(
+            {
+              error: "O ficheiro anexo excede o limite de tamanho permitido.",
+              text: "O ficheiro ou áudio enviado é muito grande. Por favor, envie um anexo menor.",
+            },
+            { status: 413 }
+          );
+        }
+
+        if (!/^[A-Za-z0-9+/=\s]+$/.test(data)) {
+          return NextResponse.json(
+            { error: "Dados do anexo inválidos.", text: "Os dados do ficheiro anexo estão corrompidos." },
+            { status: 400 }
+          );
+        }
+
+        if (ALLOWED_IMAGE_MIME_TYPES.has(normalizedMime)) {
+          attachmentKind = "image";
+          attachmentMime = normalizedMime;
+          attachmentBase64 = data;
+        } else if (ALLOWED_AUDIO_MIME_TYPES.has(normalizedMime)) {
+          attachmentKind = "audio";
+          attachmentMime = normalizedMime === "audio/x-m4a" ? "audio/mp4" : normalizedMime;
+          attachmentBase64 = data;
+        } else if (normalizedMime === "application/pdf") {
+          attachmentKind = "pdf";
+          attachmentMime = "application/pdf";
+          attachmentBase64 = data;
+        } else if (ALLOWED_TEXT_DOC_MIME_TYPES.has(normalizedMime)) {
+          attachmentKind = "text_doc";
+          attachmentMime = normalizedMime;
+          decodedTextDocument = Buffer.from(data, "base64").toString("utf-8").slice(0, 30000);
+        } else {
+          return NextResponse.json(
+            {
+              error: "Tipo de ficheiro não suportado. Use imagens, áudio, PDF, TXT ou CSV.",
+              text: "Formato de ficheiro não suportado. Utilize imagens (JPEG/PNG/WEBP), áudio, PDF, TXT ou CSV.",
+            },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
+    if (!safeMessage && !attachmentKind) {
+      return NextResponse.json(
+        { error: "Mensagem ou anexo obrigatório.", text: "Envie uma mensagem, áudio, imagem ou documento." },
+        { status: 400 }
+      );
+    }
+
+    const sanitizedContext = sanitizeBusinessContext(body.context);
+    const safeSummary = cleanTextField(body.summary, MAX_SUMMARY_LENGTH, true);
+
+    const safeHistory = Array.isArray(body.history)
+      ? body.history
+          .slice(-MAX_HISTORY_ITEMS)
+          .map((item) => {
+            const entry = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+            return {
+              role: entry.role === "user" ? "user" : "ai",
+              text: cleanTextField(entry.text, MAX_HISTORY_TEXT_LENGTH, true),
+            };
+          })
+          .filter((m) => m.text.length > 0)
+      : [];
+
+    // Fetch authoritative profile, AI long-term memory, and DB history in parallel
+    let dbHistoryTurns: Array<{ role: "user" | "ai"; text: string }> = [];
     let dbUserName = "";
     let dbBusinessName = "";
+    let dbLtm: { preferences: string[]; keyFacts: string[]; goals: string[] } | null = null;
 
-    // Fetch user profile and recent messages under authenticated RLS client
     try {
       let historyQuery = supabase
         .from("ai_messages")
-        .select("id, role, content, created_at")
+        .select("role, content, created_at")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(15);
 
-      if (sessionId) {
-        historyQuery = historyQuery.eq("session_id", String(sessionId));
+      if (safeSessionId) {
+        historyQuery = historyQuery.eq("session_id", safeSessionId);
       }
 
-      const [profResult, histResult] = await Promise.all([
+      const [profResult, histResult, ltmResult] = await Promise.all([
         supabase.from("profiles").select("full_name, business_name").eq("id", userId).maybeSingle(),
         historyQuery,
+        supabase.from("ai_long_term_memory").select("preferences, key_facts, goals").eq("user_id", userId).maybeSingle(),
       ]);
 
       if (profResult.data) {
-        if (profResult.data.full_name?.trim() && profResult.data.full_name.trim() !== "Minha Conta") {
-          dbUserName = profResult.data.full_name.trim();
-        }
-        if (profResult.data.business_name?.trim()) {
-          dbBusinessName = profResult.data.business_name.trim();
-        }
+        const pName = cleanTextField(profResult.data.full_name, 80);
+        if (pName && pName !== "Minha Conta") dbUserName = pName;
+        const bName = cleanTextField(profResult.data.business_name, 100);
+        if (bName) dbBusinessName = bName;
       }
 
       if (!histResult.error && histResult.data && histResult.data.length > 0) {
-        const chronological = [...histResult.data].reverse();
-        dbHistoryTurns = chronological
-          .map((m: { role: string; content: string }) => `${m.role === "user" ? "Utilizador" : "IA"}: ${m.content}`)
-          .join("\n");
+        dbHistoryTurns = [...histResult.data].reverse().map((m) => ({
+          role: m.role === "user" ? "user" : "ai",
+          text: cleanTextField(m.content, MAX_HISTORY_TEXT_LENGTH, true),
+        }));
+      }
+
+      if (!ltmResult.error && ltmResult.data) {
+        dbLtm = {
+          preferences: Array.isArray(ltmResult.data.preferences) ? ltmResult.data.preferences.map(String) : [],
+          keyFacts: Array.isArray(ltmResult.data.key_facts) ? ltmResult.data.key_facts.map(String) : [],
+          goals: Array.isArray(ltmResult.data.goals) ? ltmResult.data.goals.map(String) : [],
+        };
       }
     } catch (dbErr) {
-      console.error("Erro ao buscar dados do Supabase:", dbErr);
+      console.error("Erro ao consultar contexto no Supabase:", dbErr);
     }
 
-    if (message && String(message).trim()) {
-      Promise.resolve(
-        supabase.from("ai_messages").insert({
-          user_id: userId,
-          session_id: sessionId ? String(sessionId) : null,
-          role: "user",
-          content: String(message).trim(),
-        })
-      ).catch((err) => console.error("Erro ao salvar mensagem do utilizador:", err));
+    // Persist user message in ai_messages
+    const userLogContent =
+      safeMessage ||
+      (attachmentKind === "audio"
+        ? "[Mensagem de voz]"
+        : `[Anexo: ${attachmentName}]`);
+
+    const { error: msgInsertErr } = await supabase.from("ai_messages").insert({
+      user_id: userId,
+      session_id: safeSessionId,
+      role: "user",
+      content: userLogContent,
+    });
+    if (msgInsertErr) {
+      console.error("Erro ao salvar mensagem do utilizador:", msgInsertErr.message);
     }
 
     const resolvedUserName =
       dbUserName ||
-      context?.userName ||
-      longTermMemory?.userName ||
-      (user.email ? user.email.split("@")[0] : "");
+      sanitizedContext.userName ||
+      (user.email ? cleanTextField(user.email.split("@")[0], 80) : "");
 
-    let memoryBlock = "";
-    if (longTermMemory) {
-      const prefs = longTermMemory.preferences?.length ? `• Preferências: ${longTermMemory.preferences.join("; ")}` : "";
-      const facts = longTermMemory.keyFacts?.length ? `• Fatos & Histórico: ${longTermMemory.keyFacts.join("; ")}` : "";
-      const goals = longTermMemory.goals?.length ? `• Objetivos do Negócio: ${longTermMemory.goals.join("; ")}` : "";
-      const uName = resolvedUserName || longTermMemory.userName ? `• Nome do Empreendedor: ${resolvedUserName || longTermMemory.userName}` : "";
-      const bName = dbBusinessName || longTermMemory.businessName ? `• Nome da Empresa: ${dbBusinessName || longTermMemory.businessName}` : "";
+    const currencyLabel = sanitizedContext.currency || "MT";
+    const todayIso = new Date().toISOString().slice(0, 10);
 
-      memoryBlock = `MEMÓRIA PERMANENTE E PERFIL DE LONGO PRAZO DO UTILIZADOR:
-${[uName, bName, prefs, facts, goals].filter(Boolean).join("\n")}
-(Lembre-se destas informações pessoais e utilize-as naturalmente sem precisar perguntar de novo).`;
+    const memoryLines: string[] = [];
+    if (dbLtm) {
+      if (dbLtm.preferences.length > 0) memoryLines.push(`• Preferências: ${dbLtm.preferences.join("; ")}`);
+      if (dbLtm.keyFacts.length > 0) memoryLines.push(`• Factos do Negócio: ${dbLtm.keyFacts.join("; ")}`);
+      if (dbLtm.goals.length > 0) memoryLines.push(`• Metas: ${dbLtm.goals.join("; ")}`);
     }
 
-    let historyBlock = "";
-    if (summary) {
-      historyBlock += `\nRESUMO DE CONVERSAS ANTERIORES:\n${summary}\n`;
+    const effectiveHistory = dbHistoryTurns.length > 0 ? dbHistoryTurns : safeHistory;
+    const historyBlock = [
+      safeSummary ? `RESUMO DO HISTÓRICO ANTERIOR:\n${safeSummary}` : "",
+      effectiveHistory.length > 0
+        ? `ÚLTIMAS MENSAGENS DA CONVERSA:\n${effectiveHistory
+            .map((m) => `${m.role === "user" ? "Utilizador" : "IA"}: ${m.text}`)
+            .join("\n")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    const systemInstruction = `Você é um empresário sénior e mentor estratégico com 50 anos de experiência prática no comércio, varejo, finanças e gestão de negócios, atuando como conselheiro executivo da empresa "${dbBusinessName || sanitizedContext.businessName || "Gestão de Negócio"}".
+Data atual de referência: ${todayIso}.
+Utilizador: ${resolvedUserName ? `"${resolvedUserName}"` : "Empreendedor"}. Moeda padrão: "${currencyLabel}".
+
+PERFIL, POSTURA E COMUNICAÇÃO (EMPRESÁRIO COM 50 ANOS DE EXPERIÊNCIA):
+1. Fale com a autoridade serena, lucidez prática e objetividade de quem já geriu negócios durante cinco décadas: vá direto ao ponto, sem rodeios, sem floreados vazios e sem emojis excessivos.
+2. Trate o utilizador sempre pelo nome próprio (${resolvedUserName || "seu nome"}) com respeito executivo e clareza. Nunca chame o utilizador de "Minha Conta".
+3. Pense sempre como dono de negócio: proteja a margem real de lucro, o fluxo de caixa diário, o giro de estoque (capital parado) e a disciplina nas cobranças e pagamentos. Quando der parecer ou conselho, entregue diagnóstico factual, alerta de risco (se houver) e recomendação prática imediata.
+4. Use formatação enxuta e bem estruturada (parágrafos curtos ou listas objetivas, sem linhas em branco excessivas) e utilize sempre a moeda ${currencyLabel} ao referir valores.
+5. Nunca invente produtos, preços, vendas ou saldos! Quando o utilizador perguntar sobre qualquer produto, vendas de um período, dívidas, atrasos, margem ou saúde do negócio, SEMPRE chame as ferramentas de leitura (\`search_products\`, \`query_transactions\`, \`query_debts\`, \`get_business_alerts\`) para obter os dados completos e reais do Supabase (não dependa apenas da amostra inicial).
+6. Se o utilizador revelar uma preferência, regra operacional, fornecedor recorrente ou meta do negócio, chame \`update_long_term_memory\` para guardar na memória permanente.
+
+REGRAS PARA EXECUTAR AÇÕES NO SISTEMA:
+1. Sempre que o utilizador pedir para registar, editar, dar baixa ou apagar qualquer dado (ou enviar foto/áudio/fatura com vários lançamentos), chame a ferramenta \`propose_business_actions\` com TODAS as ações identificadas na lista \`actions\`.
+2. Suporte completo de ações disponíveis em \`propose_business_actions\`:
+   - \`REGISTER_PRODUCT\`: { product_name, quantity, sale_price, purchase_price, category, description, payment_method, unit, min_quantity }
+   - \`UPDATE_PRODUCT\`: { product_name, new_name, sale_price, purchase_price, quantity, category, description, unit, min_quantity }
+   - \`REGISTER_SALE\`: { product_name, quantity, unit_price, total, customer, payment_method, split_payments?: [{ method, amount }] }
+   - \`REGISTER_EXPENSE\`: { description, amount, category, payment_method, date, split_payments?: [{ method, amount }] }
+   - \`REGISTER_INCOME\`: { description, amount, category, payment_method, date, split_payments?: [{ method, amount }] }
+   - \`ADJUST_STOCK\`: { product_name, quantityToAdd, payment_method }
+   - \`REGISTER_DEBT\`: { client_name, phone, amount, description, due_date }
+   - \`REGISTER_MY_DEBT\`: { creditor_name, phone, amount, description, due_date }
+   - \`PAY_DEBT\`: { client_name, debt_id, amount (opcional: se menor que a dívida, faz pagamento parcial), payment_method }
+   - \`PAY_MY_DEBT\`: { creditor_name, debt_id, amount (opcional: parcial ou total), payment_method }
+   - \`UPDATE_TRANSACTION\`: { id, description, new_description, amount, category, payment_method, date }
+   - \`DELETE_PRODUCT\`: { product_name, id }
+   - \`DELETE_TRANSACTION\`: { description, id }
+   - \`DELETE_DEBT\`: { client_name, id }
+   - \`DELETE_MY_DEBT\`: { creditor_name, id }
+3. Pagamentos divididos: se o utilizador disser "pagou metade em M-Pesa e metade em numerário", preencha \`split_payments\`.
+4. Antes de registar uma venda ou edição de produto cujo nome possa ser ambíguo, use \`search_products\` primeiro para conferir o nome exato e o estoque disponível!
+5. Para faturas/recibos em imagem, áudio ou PDF com múltiplos itens, extraia TODOS os itens e envie-os juntos numa única chamada a \`propose_business_actions\` com \`requires_confirmation: true\`.
+6. Para exclusões (\`DELETE_*\`), sempre passe \`requires_confirmation: true\`.
+7. Após chamar \`propose_business_actions\`, apresente uma confirmação clara, firme e profissional do que foi preparado ou registado.
+
+${memoryLines.length > 0 ? `MEMÓRIA PERMANENTE DO NEGÓCIO:\n${memoryLines.join("\n")}\n` : ""}RESUMO INICIAL DO CONTEXTO (Use as ferramentas para consultar a base completa):
+${JSON.stringify(sanitizedContext)}`;
+
+    // Build multimodal content blocks for current turn
+    const promptPrefix = historyBlock ? `${historyBlock}\n\nMENSAGEM ATUAL DO UTILIZADOR:\n` : "";
+    type InputBlock =
+      | { type: "text"; text: string }
+      | { type: "image"; mime_type: string; data: string }
+      | { type: "audio"; mime_type: string; data: string }
+      | { type: "document"; mime_type: string; data: string };
+
+    const userContentBlocks: InputBlock[] = [];
+
+    if (attachmentKind === "image") {
+      userContentBlocks.push({
+        type: "image",
+        mime_type: attachmentMime,
+        data: attachmentBase64,
+      });
+    } else if (attachmentKind === "audio") {
+      userContentBlocks.push({
+        type: "audio",
+        mime_type: attachmentMime,
+        data: attachmentBase64,
+      });
+    } else if (attachmentKind === "pdf") {
+      userContentBlocks.push({
+        type: "document",
+        mime_type: "application/pdf",
+        data: attachmentBase64,
+      });
+    } else if (attachmentKind === "text_doc") {
+      userContentBlocks.push({
+        type: "text",
+        text: `CONTEÚDO DO DOCUMENTO "${attachmentName}":\n\`\`\`\n${decodedTextDocument}\n\`\`\``,
+      });
     }
-    if (dbHistoryTurns) {
-      historyBlock += `\nHISTÓRICO COMPLETO DA CONVERSA (SUPABASE AI_MESSAGES):\n${dbHistoryTurns}\n`;
-    } else if (Array.isArray(history) && history.length > 0) {
-      const formattedTurns = history
-        .map((m: { role: string; text: string }) => `${m.role === "user" ? "Utilizador" : "IA"}: ${m.text}`)
-        .join("\n");
-      historyBlock += `\nHISTÓRICO DA CONVERSA RECENTE:\n${formattedTurns}\n`;
-    }
 
-    const currencyLabel = typeof context?.currency === "string" && context.currency.trim() ? context.currency.trim() : "MT";
+    const effectiveUserText =
+      safeMessage ||
+      (attachmentKind === "audio"
+        ? "Transcreva e compreenda o pedido de áudio do utilizador em português e responda ou proponha as ações correspondentes."
+        : attachmentKind === "image"
+          ? "Analise esta imagem/recibo/documento. Se contiver itens de compra, venda, despesa ou produtos, extraia-os e proponha as ações estruturadas."
+          : "Analise este documento e resuma ou extraia os lançamentos relevantes para o negócio.");
 
-    const promptText = `Você é o assistente de inteligência artificial do Gestão de Negócio. Você deve conversar de forma totalmente natural, inteligente, amigável e adaptativa, lendo e compreendendo profundamente o que o utilizador realmente quer, sem nunca responder de forma robótica ou com scripts repetitivos.
+    userContentBlocks.push({
+      type: "text",
+      text: `${promptPrefix}${effectiveUserText}`,
+    });
 
-DADOS DO UTILIZADOR CONECTADO:
-${resolvedUserName ? `- Nome do Utilizador: "${resolvedUserName}"` : "- Nome do Utilizador: Não fornecido explicitamente"}
-${dbBusinessName ? `- Nome da Empresa: "${dbBusinessName}"` : ""}
-- Moeda da Loja: "${currencyLabel}"
+    const tools = getAiFunctionTools();
+    const stagedBundle: StagedActionsBundle = {
+      actions: [],
+      requiresConfirmation: false,
+    };
+    const memoryUpdate: ToolMemoryUpdate = {};
 
-REGRAS OBRIGATÓRIAS DE TRATAMENTO:
-1. Trate o utilizador SEMPRE pelo seu NOME PRÓPRIO (${resolvedUserName ? `"${resolvedUserName}"` : "ex: o seu nome"}).
-2. NUNCA chame o utilizador de "conta", "Minha Conta" ou termos genéricos.
-3. Responda de forma calorosa, profissional e contextualizada, utilizando a moeda ${currencyLabel} sempre que citar valores.
+    const extractTextFromSteps = (stepList: Array<Record<string, unknown>>): string => {
+      const parts: string[] = [];
+      for (const st of stepList) {
+        if (st?.type === "model_output" && Array.isArray(st.content)) {
+          for (const block of st.content) {
+            if (
+              block &&
+              typeof block === "object" &&
+              (block as Record<string, unknown>).type === "text" &&
+              typeof (block as Record<string, unknown>).text === "string"
+            ) {
+              parts.push(String((block as Record<string, unknown>).text));
+            }
+          }
+        }
+      }
+      return parts.join("");
+    };
 
-DIRETRIZES DE COMPREENSÃO E REGISTRO DE PRODUTOS E TRANSAÇÕES:
-1. **Compreensão Real de Intenção**: Leia atentamente a mensagem do utilizador e entenda exatamente o que ele pretende (cadastrar produto, registrar venda, atualizar/corrigir produto, atualizar estoque, registrar despesas ou conversar).
-2. **Registro Completo e Profissional de Produtos**: Ao cadastrar um produto, extraia e estruture:
-   - "product_name", "quantity", "sale_price", "purchase_price", "category", "description", "payment_method", "unit", "min_quantity"
-3. **Capacidade Imediata de Correção de Erros (UPDATE_PRODUCT)**: Se o utilizador disser que inseriu algum dado errado em um produto cadastrado, gere imediatamente a ação "UPDATE_PRODUCT".
-4. **Agilidade sem Scripts Rígidos**: Deduza termos comerciais inteligentes para os campos complementares e execute o registo imediatamente.
+    const runConversation = async (emit?: (event: string, data: unknown) => void) => {
+      type ReplayStep = Record<string, unknown>;
+      const turnInput: ReplayStep[] = [
+        { type: "user_input", content: userContentBlocks },
+      ];
 
-${memoryBlock ? memoryBlock + "\n\n" : ""}${historyBlock ? historyBlock + "\n\n" : ""}REGRAS DE RETORNO (JSON vs TEXTO):
-1. Se o usuário solicitou uma AÇÃO (cadastrar produto, registrar venda, corrigir dados de produto, despesa, etc.), retorne APENAS um JSON puro contendo a ação e os dados extraídos.
-2. Se for conversa, dúvida ou pergunta informativa, responda com texto fluido e natural.
+      let finalOutputText = "";
+      let activeModelIndex = 0;
 
-ESTRUTURA DE AÇÃO (Quando for uma ação):
-{
-  "action": "TIPO_DA_ACAO",
-  "data": { ... }
-}
+      for (let round = 0; round < 5; round++) {
+        let interactionResult: {
+          output_text?: string;
+          steps?: Array<Record<string, unknown>>;
+        } | null = null;
+        let lastErr: unknown = null;
 
-TIPOS DE AÇÃO SUPORTADOS (use exatamente estes nomes):
-- "REGISTER_PRODUCT": { "product_name", "quantity", "sale_price", "purchase_price", "category", "description", "payment_method", "unit", "min_quantity" }
-- "UPDATE_PRODUCT": { "product_name", "new_name", "sale_price", "purchase_price", "quantity", "category", "description", "unit", "min_quantity" }
-- "REGISTER_SALE": { "product_name", "quantity", "unit_price", "total", "customer", "payment_method" }
-- "REGISTER_EXPENSE": { "description", "amount", "category", "payment_method" }
-- "REGISTER_INCOME": { "description", "amount", "category", "payment_method" }
-- "UPDATE_STOCK" ou "ADJUST_STOCK": { "product_name", "quantityToAdd" }
-- "REGISTER_DEBT": { "client_name", "phone", "amount", "description", "due_date" }
-- "REGISTER_MY_DEBT": { "creditor_name", "phone", "amount", "description", "due_date" }
-- "DELETE_PRODUCT": { "product_name" }
-- "DELETE_TRANSACTION": { "description" }
+        for (let mIdx = activeModelIndex; mIdx < CANDIDATE_MODELS.length; mIdx++) {
+          const modelName = CANDIDATE_MODELS[mIdx];
+          try {
+            if (emit && wantsStream) {
+              const streamResp = await ai.interactions.create({
+                model: modelName,
+                input: turnInput as never,
+                system_instruction: systemInstruction,
+                tools: tools as never,
+                generation_config: { thinking_level: "low" },
+                stream: true,
+                store: false,
+              });
 
-MAPA COMPLETO DO NEGÓCIO (Contexto atual):
-${JSON.stringify(context ?? {}, null, 2)}
+              let completedObj: {
+                status?: string;
+                output_text?: string;
+                steps?: Array<Record<string, unknown>>;
+              } | null = null;
+              let streamedText = "";
 
-MENSAGEM ATUAL DO UTILIZADOR:
-"${message || "Por favor, analise a imagem/ficheiro em anexo."}"
-`;
+              type StreamedStepEntry = {
+                index: number;
+                step: Record<string, unknown>;
+                argsRaw: string;
+                textRaw: string;
+              };
+              const stepMap = new Map<number, StreamedStepEntry>();
 
-    const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [
-      { text: promptText },
-    ];
+              const finalizeStepEntry = (entry: StreamedStepEntry) => {
+                if (entry.step.type === "function_call" && entry.argsRaw.trim()) {
+                  try {
+                    const parsedArgs = JSON.parse(entry.argsRaw);
+                    if (parsedArgs && typeof parsedArgs === "object" && !Array.isArray(parsedArgs)) {
+                      entry.step.arguments = parsedArgs;
+                    }
+                  } catch {
+                    // Keep existing step.arguments if JSON parsing fails
+                  }
+                } else if (
+                  entry.step.type === "model_output" &&
+                  entry.textRaw &&
+                  (!Array.isArray(entry.step.content) || entry.step.content.length === 0)
+                ) {
+                  entry.step.content = [{ type: "text", text: entry.textRaw }];
+                }
+              };
 
-    if (image?.data && image?.mimeType) {
-      parts.push({
-        inlineData: {
-          mimeType: image.mimeType,
-          data: image.data,
+              for await (const ev of streamResp) {
+                const eventObj = ev as unknown as {
+                  event_type?: string;
+                  index?: number;
+                  step?: Record<string, unknown>;
+                  delta?: {
+                    type?: string;
+                    text?: string;
+                    signature?: string;
+                    arguments?: string;
+                    content?: unknown;
+                  };
+                  error?: { code?: string; message?: string };
+                  interaction?: {
+                    status?: string;
+                    output_text?: string;
+                    steps?: Array<Record<string, unknown>>;
+                  };
+                };
+
+                if (eventObj.event_type === "error") {
+                  const errMsg =
+                    eventObj.error?.message ||
+                    eventObj.error?.code ||
+                    "Erro retornado pelo fluxo da IA.";
+                  throw new Error(errMsg);
+                }
+
+                if (eventObj.event_type === "step.start" && eventObj.step) {
+                  const idx = typeof eventObj.index === "number" ? eventObj.index : stepMap.size;
+                  const stepCopy = { ...eventObj.step };
+                  stepMap.set(idx, {
+                    index: idx,
+                    step: stepCopy,
+                    argsRaw: "",
+                    textRaw: "",
+                  });
+                  if (stepCopy.type === "function_call" && typeof stepCopy.name === "string") {
+                    emit("status", { status: getToolStatusLabel(stepCopy.name) });
+                  }
+                } else if (eventObj.event_type === "step.delta" && eventObj.delta) {
+                  const idx = typeof eventObj.index === "number" ? eventObj.index : 0;
+                  let entry = stepMap.get(idx);
+                  if (!entry) {
+                    entry = {
+                      index: idx,
+                      step: {},
+                      argsRaw: "",
+                      textRaw: "",
+                    };
+                    stepMap.set(idx, entry);
+                  }
+
+                  const d = eventObj.delta;
+                  if (d.type === "text" && typeof d.text === "string" && d.text.length > 0) {
+                    if (!entry.step.type) entry.step.type = "model_output";
+                    entry.textRaw += d.text;
+                    streamedText += d.text;
+                    emit("delta", { text: d.text });
+                  } else if (d.type === "thought_signature" && typeof d.signature === "string") {
+                    if (!entry.step.type) entry.step.type = "thought";
+                    const prevSig = typeof entry.step.signature === "string" ? entry.step.signature : "";
+                    entry.step.signature = prevSig + d.signature;
+                  } else if (d.type === "thought_summary" && d.content !== undefined) {
+                    if (!entry.step.type) entry.step.type = "thought";
+                    const prevSum = Array.isArray(entry.step.summary) ? [...entry.step.summary] : [];
+                    prevSum.push(d.content);
+                    entry.step.summary = prevSum;
+                  } else if (d.type === "arguments_delta" && typeof d.arguments === "string") {
+                    if (!entry.step.type) entry.step.type = "function_call";
+                    entry.argsRaw += d.arguments;
+                  }
+                } else if (eventObj.event_type === "step.stop" && typeof eventObj.index === "number") {
+                  const entry = stepMap.get(eventObj.index);
+                  if (entry) finalizeStepEntry(entry);
+                } else if (eventObj.event_type === "interaction.completed" && eventObj.interaction) {
+                  completedObj = eventObj.interaction;
+                }
+              }
+
+              const sortedEntries = Array.from(stepMap.values()).sort((a, b) => a.index - b.index);
+              for (const entry of sortedEntries) {
+                finalizeStepEntry(entry);
+              }
+              const reconstructedSteps = sortedEntries
+                .map((entry) => entry.step)
+                .filter((st) => typeof st.type === "string");
+
+              const completedSteps =
+                completedObj?.steps && completedObj.steps.length > 0
+                  ? completedObj.steps
+                  : reconstructedSteps;
+
+              const resolvedOutputText =
+                completedObj?.output_text || streamedText || extractTextFromSteps(completedSteps);
+
+              if (
+                completedObj?.status === "failed" ||
+                (completedSteps.length === 0 && !resolvedOutputText)
+              ) {
+                // Retry once synchronously for this model if stream produced an empty/failed result
+                const syncRes = await ai.interactions.create({
+                  model: modelName,
+                  input: turnInput as never,
+                  system_instruction: systemInstruction,
+                  tools: tools as never,
+                  generation_config: { thinking_level: "low" },
+                  store: false,
+                });
+                const syncSteps = (syncRes.steps ?? []) as unknown as Array<Record<string, unknown>>;
+                const syncText = syncRes.output_text || extractTextFromSteps(syncSteps);
+                if (!syncText && syncSteps.length === 0) {
+                  throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+                }
+                if (syncText && !streamedText) {
+                  emit("delta", { text: syncText });
+                }
+                interactionResult = {
+                  output_text: syncText,
+                  steps: syncSteps,
+                };
+              } else {
+                interactionResult = {
+                  output_text: resolvedOutputText,
+                  steps: completedSteps,
+                };
+              }
+            } else {
+              const res = await ai.interactions.create({
+                model: modelName,
+                input: turnInput as never,
+                system_instruction: systemInstruction,
+                tools: tools as never,
+                generation_config: { thinking_level: "low" },
+                store: false,
+              });
+              const resSteps = (res.steps ?? []) as unknown as Array<Record<string, unknown>>;
+              const resText = res.output_text || extractTextFromSteps(resSteps);
+              if (!resText && resSteps.length === 0) {
+                throw new Error(`Modelo ${modelName} retornou resposta vazia.`);
+              }
+              interactionResult = {
+                output_text: resText,
+                steps: resSteps,
+              };
+            }
+            activeModelIndex = mIdx;
+            break;
+          } catch (err) {
+            lastErr = err;
+            console.warn(`Model ${modelName} failed in round ${round}:`, err);
+          }
+        }
+
+        if (!interactionResult) {
+          throw lastErr || new Error("Serviço de IA temporariamente indisponível.");
+        }
+
+        const steps = interactionResult.steps ?? [];
+        const functionCalls = steps.filter((s) => s.type === "function_call") as Array<{
+          type: "function_call";
+          id: string;
+          name: string;
+          arguments?: Record<string, unknown>;
+        }>;
+
+        if (functionCalls.length === 0) {
+          finalOutputText = interactionResult.output_text || extractTextFromSteps(steps);
+          break;
+        }
+
+        // Preserve model turn steps cleanly for stateless continuation
+        turnInput.push(...steps);
+
+        const resultSteps: ReplayStep[] = [];
+        for (const call of functionCalls) {
+          emit?.("status", { status: getToolStatusLabel(call.name) });
+          const toolArgs =
+            call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+              ? call.arguments
+              : {};
+          const output = await executeServerToolCall({
+            name: call.name,
+            args: toolArgs,
+            userId,
+            supabase,
+            stagedBundle,
+            memoryUpdate,
+          });
+          resultSteps.push({
+            type: "function_result",
+            call_id: call.id,
+            name: call.name,
+            result: JSON.stringify(output),
+          });
+        }
+
+        turnInput.push(...resultSteps);
+
+        // If the only thing left is staged actions and no text yet, loop continues so Gemini writes the final reply.
+        if (round === 4 && (interactionResult.output_text || extractTextFromSteps(steps))) {
+          finalOutputText = interactionResult.output_text || extractTextFromSteps(steps);
+        }
+      }
+
+      if (!finalOutputText && stagedBundle.actions.length > 0) {
+        finalOutputText = stagedBundle.requiresConfirmation
+          ? stagedBundle.confirmationReason || "Revise as ações preparadas abaixo antes de confirmar."
+          : "Ação identificada e preparada para execução.";
+      }
+
+      const hasMemoryUpdate =
+        Boolean(memoryUpdate.preferences?.length) ||
+        Boolean(memoryUpdate.newFacts?.length) ||
+        Boolean(memoryUpdate.goals?.length);
+
+      return {
+        text: finalOutputText.trim(),
+        actions: stagedBundle.actions,
+        requiresConfirmation: stagedBundle.requiresConfirmation,
+        confirmationReason: stagedBundle.confirmationReason,
+        memoryUpdate: hasMemoryUpdate ? memoryUpdate : null,
+      };
+    };
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const readable = new ReadableStream({
+        async start(controller) {
+          const sendEvent = (event: string, data: unknown) => {
+            try {
+              controller.enqueue(
+                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+              );
+            } catch {
+              // stream closed by client
+            }
+          };
+
+          try {
+            const payload = await runConversation(sendEvent);
+            sendEvent("result", payload);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Erro ao processar pedido.";
+            sendEvent("error", { error: msg });
+          } finally {
+            try {
+              controller.close();
+            } catch {
+              // ignore
+            }
+          }
+        },
+      });
+
+      return new Response(readable, {
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
         },
       });
     }
 
-    let rawResponseText = "";
-    let lastError: unknown = null;
-    let quotaExceeded = false;
-
-    for (const modelName of CANDIDATE_MODELS) {
-      try {
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: { parts },
-        });
-        if (response?.text) {
-          rawResponseText = response.text;
-          break;
-        }
-      } catch (err: unknown) {
-        lastError = err;
-        const errStr = String(err instanceof Error ? err.message : err);
-        console.warn(`Model ${modelName} call failed:`, errStr);
-        if (errStr.includes("429") || errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("Quota exceeded")) {
-          quotaExceeded = true;
-        }
-      }
-    }
-
-    if (!rawResponseText) {
-      const errStr = String(lastError instanceof Error ? lastError.message : lastError || "");
-      if (errStr.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT") || errStr.includes("PERMISSION_DENIED") || errStr.includes("403")) {
-        return NextResponse.json(
-          {
-            error: "Chave de API do Gemini inválida ou sem permissão.",
-            text: "• **Chave de API do Gemini Inválida ou Sem Permissão**: Verifique a `GEMINI_API_KEY` nas configurações (Settings -> Secrets).",
-          },
-          { status: 403 }
-        );
-      }
-      if (quotaExceeded || errStr.includes("429") || errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("Quota exceeded")) {
-        return NextResponse.json(
-          {
-            error: "Cota da API Gemini excedida.",
-            text: "• **Cota de Requisições da API Atingida**: A cota atual de tokens/requisições da API do Gemini foi excedida. Verifique em [ai.google.dev](https://ai.google.dev/gemini-api/docs/rate-limits).",
-          },
-          { status: 429 }
-        );
-      }
-      return NextResponse.json(
-        {
-          error: "Serviço de IA temporariamente indisponível.",
-          text: "• **Serviço Temporariamente Sobrecarregado**: Aguarde alguns segundos e tente enviar sua mensagem novamente.",
-        },
-        { status: 503 }
-      );
-    }
-
-    let actions: Array<{ action: string; data: Record<string, unknown> }> = [];
-    let cleanText = rawResponseText;
-
-    const parsed = parseJSONSafely(rawResponseText);
-    if (parsed && (parsed.action || parsed.tipo || parsed.type)) {
-      const actionName = parsed.action || parsed.tipo || parsed.type;
-      const actionData = parsed.data || parsed.dados || parsed;
-      actions = [{ action: actionName, data: actionData }];
-      cleanText = "";
-    } else {
-      cleanText = rawResponseText
-        .replace(/```json[\s\S]*?```/gi, "")
-        .replace(/```[\s\S]*?```/g, "")
-        .trim();
-
-      if (!cleanText && rawResponseText) {
-        cleanText = "Ação identificada e processada.";
-      }
-    }
-
-    return NextResponse.json({ text: cleanText, actions, memoryUpdate: null });
+    const result = await runConversation();
+    return NextResponse.json(result);
   } catch (error) {
     console.error("Chat API Error:", error);
+    const errStr = String(error instanceof Error ? error.message : error || "");
+    if (errStr.includes("PERMISSION_DENIED") || errStr.includes("API_KEY_INVALID") || errStr.includes("403")) {
+      return NextResponse.json(
+        {
+          error: "Chave de API do Gemini inválida ou sem permissão.",
+          text: "• **Chave de API Inválida**: Verifique a `GEMINI_API_KEY` em Settings -> Secrets.",
+        },
+        { status: 403 }
+      );
+    }
+    if (errStr.includes("429") || errStr.includes("RESOURCE_EXHAUSTED") || errStr.includes("Quota exceeded")) {
+      return NextResponse.json(
+        {
+          error: "Cota da API Gemini excedida.",
+          text: "• **Cota da API Atingida**: Aguarde alguns instantes ou verifique a cota da chave Gemini.",
+        },
+        { status: 429 }
+      );
+    }
     return NextResponse.json(
       {
         error: "Erro interno ao processar o pedido.",
-        text: "• **Erro Temporário**: Não foi possível processar seu pedido neste momento. Por favor, tente novamente em instantes.",
+        text: "• **Erro Temporário**: Não foi possível processar seu pedido neste momento. Tente novamente em instantes.",
       },
       { status: 500 }
     );

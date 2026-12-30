@@ -1,27 +1,35 @@
-import { GoogleGenAI } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAuthenticatedRequest } from "@/lib/serverAuth";
+import {
+  CANDIDATE_MODELS,
+  checkUserRateLimit,
+  getGeminiClient,
+} from "@/lib/geminiServer";
 
-const CANDIDATE_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
-];
+function sanitizeSingleLine(value: unknown, maxLen: number, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned.slice(0, maxLen) : fallback;
+}
+
+function parseFiniteMetric(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) ? Number(n.toFixed(2)) : null;
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey || !apiKey.trim() || apiKey === "MY_GEMINI_API_KEY") {
+    const ai = getGeminiClient();
+    if (!ai) {
       return NextResponse.json(
         {
           error: "A chave GEMINI_API_KEY não está configurada no servidor.",
-          reportText: "• **Configuração de IA Necessária**: A chave `GEMINI_API_KEY` não está configurada no servidor. Adicione sua chave nas configurações para gerar análises executivas.",
+          reportText: "• **Configuração de IA Necessária**: A chave `GEMINI_API_KEY` não está configurada no servidor.",
         },
         { status: 500 }
       );
     }
 
-    // Require authenticated Supabase user before invoking Gemini
     const auth = await verifyAuthenticatedRequest(req);
     if (!auth.user) {
       return NextResponse.json(
@@ -30,67 +38,123 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-    const body = await req.json();
-    const {
-      month,
-      revenue,
-      expenses,
-      netProfit,
-      lowStockItems,
-      totalAssetValue,
-      topCategories,
-      currency,
-      storeName,
-      taxRate,
-    } = body;
+    const rateCheck = checkUserRateLimit(auth.user.id, "report", 15, 10 * 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { error: `Limite de relatórios atingido. Aguarde ${rateCheck.retryAfterSec}s.` },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateCheck.retryAfterSec) },
+        }
+      );
+    }
 
-    const currencySymbol = typeof currency === "string" && currency.trim() ? currency.trim().split(" ")[0] : "MT";
-    const resolvedStoreName = typeof storeName === "string" && storeName.trim() ? storeName.trim() : "a loja";
-    const parsedTaxRate = Number(taxRate) > 0 ? Number(taxRate) : 0;
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Corpo da requisição JSON inválido." }, { status: 400 });
+    }
 
-    const prompt = `Você é um especialista em gestão de negócios, finanças e controle de estoque.
-Analise os seguintes dados do relatório financeiro de ${resolvedStoreName} no mês de ${month} e elabore um parecer executivo claro, objetivo e estratégico para o gestor:
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Formato de dados inválido." }, { status: 400 });
+    }
 
-Métricas Financeiras (em ${currencySymbol}):
+    const body = rawBody as Record<string, unknown>;
+    const revenue = parseFiniteMetric(body.revenue);
+    const expenses = parseFiniteMetric(body.expenses);
+    const netProfit = parseFiniteMetric(body.netProfit);
+    const lowStockItems = parseFiniteMetric(body.lowStockItems);
+    const totalAssetValue = parseFiniteMetric(body.totalAssetValue);
+
+    if (
+      revenue === null ||
+      expenses === null ||
+      netProfit === null ||
+      lowStockItems === null ||
+      totalAssetValue === null
+    ) {
+      return NextResponse.json(
+        { error: "Métricas financeiras inválidas ou incompletas." },
+        { status: 400 }
+      );
+    }
+
+    const rawTaxRate = parseFiniteMetric(body.taxRate ?? 0);
+    const parsedTaxRate = rawTaxRate !== null ? Math.max(0, Math.min(100, rawTaxRate)) : 0;
+
+    const prevRevenue = body.previousRevenue !== undefined ? parseFiniteMetric(body.previousRevenue) : null;
+    const prevExpenses = body.previousExpenses !== undefined ? parseFiniteMetric(body.previousExpenses) : null;
+    const prevNetProfit = body.previousNetProfit !== undefined ? parseFiniteMetric(body.previousNetProfit) : null;
+    const pendingReceivables = body.pendingReceivables !== undefined ? parseFiniteMetric(body.pendingReceivables) : null;
+    const pendingPayables = body.pendingPayables !== undefined ? parseFiniteMetric(body.pendingPayables) : null;
+
+    const currencySymbol = sanitizeSingleLine(body.currency, 24, "MT").split(" ")[0] || "MT";
+    const resolvedStoreName = sanitizeSingleLine(body.storeName, 100, "a loja");
+    const safeMonth = sanitizeSingleLine(body.month, 60, "mês atual");
+    const safePrevMonth = sanitizeSingleLine(body.previousMonth, 60, "mês anterior");
+    const safeTopCategories = sanitizeSingleLine(body.topCategories, 200, "Geral");
+    const safeNegativeMargin = sanitizeSingleLine(body.negativeMarginProducts, 300, "");
+    const safeLowStockNames = sanitizeSingleLine(body.lowStockNames, 300, "");
+
+    const comparisonBlock =
+      prevRevenue !== null && prevExpenses !== null && prevNetProfit !== null
+        ? `\nComparativo com ${safePrevMonth}:
+- Faturamento anterior: ${currencySymbol} ${prevRevenue}
+- Despesas anteriores: ${currencySymbol} ${prevExpenses}
+- Lucro líquido anterior: ${currencySymbol} ${prevNetProfit}`
+        : "";
+
+    const riskBlock = [
+      pendingReceivables !== null ? `- Contas de clientes a receber em aberto: ${currencySymbol} ${pendingReceivables}` : "",
+      pendingPayables !== null ? `- Contas a pagar a fornecedores em aberto: ${currencySymbol} ${pendingPayables}` : "",
+      safeLowStockNames ? `- Produtos com estoque crítico: ${safeLowStockNames}` : "",
+      safeNegativeMargin ? `- Alerta de margem nula/negativa: ${safeNegativeMargin}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const prompt = `Analise os dados financeiros e de estoque de ${resolvedStoreName} no mês de ${safeMonth} e elabore um parecer executivo claro, prático e estratégico:
+
+Métricas do Mês (em ${currencySymbol}):
 - Faturamento Bruto (Entradas): ${currencySymbol} ${revenue}
 - Despesas Totais: ${currencySymbol} ${expenses}
 - Lucro Líquido: ${currencySymbol} ${netProfit}
 - Patrimônio em Estoque Ativo: ${currencySymbol} ${totalAssetValue}
-- Itens Necessitando Reposição Urgente: ${lowStockItems} item(ns)
-- Categorias principais: ${topCategories || "Geral"}
-${parsedTaxRate > 0 ? `- Taxa de IVA configurada: ${parsedTaxRate}%` : ""}
+- Itens Necessitando Reposição Urgente: ${Math.max(0, Math.round(lowStockItems))} item(ns)
+- Categorias principais: ${safeTopCategories}
+${parsedTaxRate > 0 ? `- Taxa de IVA configurada: ${parsedTaxRate}%` : ""}${comparisonBlock}${riskBlock ? `\n\nIndicadores de Risco e Caixa:\n${riskBlock}` : ""}
 
 Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis):
-1. Diagnóstico da Saúde Financeira do Mês
-2. Alertas de Reposição e Gestão de Estoque
-3. Recomendação Estratégica para o Próximo Mês
-
-Use linguagem clara, profissional, com tom prático e construtivo. Mantenha os parágrafos diretos e fáceis de ler.`;
+1. Diagnóstico da Saúde Financeira do Mês (incluindo comparação mensal se houver dados)
+2. Alertas de Reposição, Margens e Cobranças
+3. Plano Prático para o Próximo Mês`;
 
     let responseText = "";
     let lastError: unknown = null;
 
     for (const modelName of CANDIDATE_MODELS) {
       try {
-        const response = await ai.models.generateContent({
+        const interaction = await ai.interactions.create({
           model: modelName,
-          contents: prompt,
+          input: prompt,
+          system_instruction:
+            "Você é um empresário sénior com 50 anos de experiência prática em gestão comercial e financeira em Moçambique. Responda com rigor numérico, postura executiva firme, visão de proteção de caixa e margem, e recomendações práticas diretas.",
+          store: false,
         });
-        if (response?.text) {
-          responseText = response.text;
+        if (interaction.output_text) {
+          responseText = interaction.output_text;
           break;
         }
       } catch (err: unknown) {
         lastError = err;
-        const errStr = String(err instanceof Error ? err.message : err);
-        console.warn(`Model ${modelName} failed for report:`, errStr);
+        console.warn(`Model ${modelName} failed for report:`, err);
       }
     }
 
     if (!responseText) {
       const errStr = String(lastError instanceof Error ? lastError.message : lastError || "");
-      if (errStr.includes("ACCESS_TOKEN_SCOPE_INSUFFICIENT") || errStr.includes("PERMISSION_DENIED") || errStr.includes("403")) {
+      if (errStr.includes("PERMISSION_DENIED") || errStr.includes("API_KEY_INVALID") || errStr.includes("403")) {
         return NextResponse.json(
           { error: "Chave de API do Gemini inválida ou sem permissão." },
           { status: 403 }
@@ -110,10 +174,9 @@ Use linguagem clara, profissional, com tom prático e construtivo. Mantenha os p
 
     return NextResponse.json({ reportText: responseText });
   } catch (error: unknown) {
-    const errMessage = error instanceof Error ? error.message : "Erro desconhecido";
     console.error("Erro na API de relatório:", error);
     return NextResponse.json(
-      { error: "Não foi possível gerar a análise por IA no momento: " + errMessage },
+      { error: "Não foi possível gerar a análise por IA no momento." },
       { status: 500 }
     );
   }

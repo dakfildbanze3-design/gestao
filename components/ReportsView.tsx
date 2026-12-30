@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { supabaseService } from '@/lib/supabaseService';
-import { Product, Transaction } from '@/types/business';
-import { formatMZN, getCurrencySymbol } from '@/lib/utils';
+import { AiReportRecord, Debt, MyDebt, Product, Transaction } from '@/types/business';
+import { formatMZN, generateId, getCurrencySymbol } from '@/lib/utils';
 import {
   FileText,
   Printer,
@@ -11,11 +11,15 @@ import {
   Calendar,
   Loader2,
   ArrowLeft,
+  History,
+  Trash2,
 } from 'lucide-react';
 
 interface ReportsViewProps {
   products: Product[];
   transactions: Transaction[];
+  debts?: Debt[];
+  myDebts?: MyDebt[];
   storeName?: string;
   currency?: string;
   taxRate?: number;
@@ -25,18 +29,40 @@ interface ReportsViewProps {
 export const ReportsView: React.FC<ReportsViewProps> = ({
   products,
   transactions,
+  debts = [],
+  myDebts = [],
   storeName = 'Gestão de Negócio',
   currency,
   taxRate = 0,
   onBackToDashboard,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [savedReports, setSavedReports] = useState<AiReportRecord[]>([]);
   const [aiReport, setAiReport] = useState<string | null>(null);
   const [loadingAi, setLoadingAi] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (supabaseService.isReady()) {
+      supabaseService.fetchAiReports().then((reports) => {
+        if (reports) {
+          setSavedReports(reports);
+        }
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const matching = savedReports.find((r) => r.monthKey === selectedMonth);
+    setAiReport(matching ? matching.reportText : null);
+    setAiError(null);
+  }, [selectedMonth, savedReports]);
+
   const months = Array.from(
-    new Set(transactions.map((t) => t.date.slice(0, 7)))
+    new Set([
+      ...transactions.map((t) => t.date.slice(0, 7)),
+      ...savedReports.map((r) => r.monthKey),
+    ])
   ).sort((a, b) => b.localeCompare(a));
 
   if (!months.includes(selectedMonth)) {
@@ -57,8 +83,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const profitMargin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
   const estimatedTax = taxRate > 0 ? totalIncome * (taxRate / 100) : 0;
 
+  // Previous month calculation for comparison
+  const getPreviousMonthKey = (mStr: string) => {
+    const [y, m] = mStr.split('-').map(Number);
+    const prevDate = new Date(y, m - 2, 1);
+    return `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const previousMonthKey = getPreviousMonthKey(selectedMonth);
+  const prevTransactions = transactions.filter((t) => t.date.startsWith(previousMonthKey));
+  const prevIncome = prevTransactions.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0);
+  const prevExpense = prevTransactions.filter((t) => t.type === 'expense').reduce((a, t) => a + t.amount, 0);
+  const prevNetProfit = prevIncome - prevExpense;
+
   const totalStockAssetValue = products.reduce((acc, p) => acc + p.quantity * p.purchasePrice, 0);
   const lowStockProducts = products.filter((p) => p.quantity <= p.minQuantity);
+  const negativeMarginProducts = products.filter(
+    (p) => p.salePrice <= p.purchasePrice && (p.salePrice > 0 || p.purchasePrice > 0)
+  );
+  const pendingReceivables = debts.filter((d) => d.status === 'pending').reduce((s, d) => s + d.amount, 0);
+  const pendingPayables = myDebts.filter((d) => d.status === 'pending').reduce((s, d) => s + d.amount, 0);
 
   const incomeCategoriesMap: Record<string, number> = {};
   const expenseCategoriesMap: Record<string, number> = {};
@@ -87,14 +130,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!accessToken) {
         throw new Error('Sessão expirada ou utilizador não autenticado. Faça login novamente para gerar análises por IA.');
       }
+
+      const monthLabel = formatMonthLabel(selectedMonth);
       const response = await fetch('/api/report', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
-          month: formatMonthLabel(selectedMonth),
+          month: monthLabel,
           revenue: totalIncome.toFixed(2),
           expenses: totalExpense.toFixed(2),
           netProfit: netProfit.toFixed(2),
@@ -104,6 +149,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           currency: getCurrencySymbol(currency),
           storeName: storeName || 'Gestão de Negócio',
           taxRate,
+          previousMonth: formatMonthLabel(previousMonthKey),
+          previousRevenue: prevTransactions.length > 0 ? prevIncome.toFixed(2) : undefined,
+          previousExpenses: prevTransactions.length > 0 ? prevExpense.toFixed(2) : undefined,
+          previousNetProfit: prevTransactions.length > 0 ? prevNetProfit.toFixed(2) : undefined,
+          pendingReceivables: pendingReceivables.toFixed(2),
+          pendingPayables: pendingPayables.toFixed(2),
+          lowStockNames: lowStockProducts.slice(0, 8).map((p) => `${p.name} (${p.quantity})`).join(', '),
+          negativeMarginProducts: negativeMarginProducts.slice(0, 8).map((p) => p.name).join(', '),
         }),
       });
 
@@ -111,7 +164,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!response.ok) {
         throw new Error(data.error || 'Erro ao gerar relatório');
       }
-      setAiReport(data.reportText);
+
+      const reportText = String(data.reportText || '');
+      setAiReport(reportText);
+
+      const newRecord: AiReportRecord = {
+        id: generateId('rep'),
+        monthKey: selectedMonth,
+        monthLabel,
+        revenue: Number(totalIncome.toFixed(2)),
+        expenses: Number(totalExpense.toFixed(2)),
+        netProfit: Number(netProfit.toFixed(2)),
+        reportText,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (supabaseService.isReady()) {
+        await supabaseService.saveAiReport(newRecord);
+      }
+      setSavedReports((prev) => [newRecord, ...prev]);
     } catch (err: unknown) {
       if (err instanceof Error) {
         setAiError(err.message || 'Falha na comunicação com a IA');
@@ -120,6 +191,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       }
     } finally {
       setLoadingAi(false);
+    }
+  };
+
+  const handleDeleteSavedReport = async (reportId: string) => {
+    setSavedReports((prev) => prev.filter((r) => r.id !== reportId));
+    if (supabaseService.isReady()) {
+      await supabaseService.deleteAiReport(reportId);
     }
   };
 
@@ -282,14 +360,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
               <div>
                 <h3 className="text-sm font-black text-gray-900 dark:text-white">Parecer Executivo & Análise Inteligente (IA)</h3>
-                <p className="text-xs text-gray-600 dark:text-gray-300 font-medium">Análise de desempenho e sugestões de otimização de vendas</p>
+                <p className="text-xs text-gray-600 dark:text-gray-300 font-medium">
+                  Análise comparativa mensal, margens, dívidas e sugestões de reposição
+                </p>
               </div>
             </div>
 
             <button
               onClick={handleGenerateAiReport}
               disabled={loadingAi}
-              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm transition-colors"
+              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm transition-colors print:hidden"
             >
               {loadingAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               <span>{aiReport ? 'Atualizar Análise IA' : 'Gerar Análise com IA'}</span>
@@ -308,10 +388,63 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           ) : (
             <p className="text-xs text-gray-600 dark:text-gray-400 italic">
-              Clique em &quot;Gerar Análise com IA&quot; para obter recomendações estratégicas baseadas nas vendas e custos deste mês.
+              Clique em &quot;Gerar Análise com IA&quot; para obter recomendações estratégicas baseadas nas vendas, margens e dívidas deste mês.
             </p>
           )}
         </div>
+
+        {/* Saved AI Report History */}
+        {savedReports.length > 0 && (
+          <div className="border border-gray-200 dark:border-zinc-700 rounded-md p-3 print:hidden">
+            <div className="flex items-center gap-2 pb-2 mb-2 border-b border-gray-100 dark:border-zinc-700">
+              <History className="w-4 h-4 text-blue-600" />
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                Histórico de Pareceres Salvos ({savedReports.length})
+              </h3>
+            </div>
+            <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
+              {savedReports.map((rep) => (
+                <div
+                  key={rep.id}
+                  onClick={() => {
+                    setSelectedMonth(rep.monthKey);
+                    setAiReport(rep.reportText);
+                  }}
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                    rep.monthKey === selectedMonth && aiReport === rep.reportText
+                      ? 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-300 dark:border-blue-800'
+                      : 'bg-gray-50 dark:bg-zinc-700/40 border-gray-200 dark:border-zinc-700 hover:border-blue-400'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white">
+                        {rep.monthLabel}
+                      </span>
+                      <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                        {new Date(rep.createdAt).toLocaleDateString('pt-MZ')}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-600 dark:text-gray-300 truncate">
+                      Receita: {formatMZN(rep.revenue, currency)} • Lucro: {formatMZN(rep.netProfit, currency)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteSavedReport(rep.id);
+                    }}
+                    className="p-1.5 text-gray-400 hover:text-rose-600 rounded-md transition-colors"
+                    title="Apagar parecer salvo"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

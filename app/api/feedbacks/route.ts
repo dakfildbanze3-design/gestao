@@ -17,6 +17,28 @@ export interface Feedback {
 const MAX_NAME_LENGTH = 100;
 const MAX_ROLE_LENGTH = 80;
 const MAX_COMMENT_LENGTH = 1000;
+const MAX_AVATAR_URL_LENGTH = 500;
+
+function stripControlChars(value: string, keepNewlines = false): string {
+  return keepNewlines
+    ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim()
+    : value.replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function sanitizeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_AVATAR_URL_LENGTH) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function GET() {
   const supabase = getSupabaseClient();
@@ -60,12 +82,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const authorName = String(body.author_name ?? '').trim();
-    const comment = String(body.comment ?? '').trim();
-    const role = body.role ? String(body.role).trim() : 'Comerciante';
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, error: 'Corpo JSON inválido.' },
+        { status: 400 }
+      );
+    }
+
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { success: false, error: 'Formato de dados inválido.' },
+        { status: 400 }
+      );
+    }
+
+    const body = rawBody as Record<string, unknown>;
+    const authorName = typeof body.author_name === 'string' ? stripControlChars(body.author_name) : '';
+    const comment = typeof body.comment === 'string' ? stripControlChars(body.comment, true) : '';
+    const role = typeof body.role === 'string' && stripControlChars(body.role)
+      ? stripControlChars(body.role)
+      : 'Comerciante';
     const rawRating = Number(body.rating ?? 5);
-    const avatarUrl = body.avatar_url ? String(body.avatar_url).trim() : undefined;
+    const avatarUrl = sanitizeAvatarUrl(body.avatar_url);
 
     if (!authorName || !comment) {
       return NextResponse.json(
@@ -90,7 +131,7 @@ export async function POST(req: NextRequest) {
       role,
       comment,
       rating,
-      avatar_url: avatarUrl && /^https?:\/\//i.test(avatarUrl) ? avatarUrl : undefined,
+      avatar_url: avatarUrl,
       created_at: new Date().toISOString(),
     };
 
@@ -120,7 +161,7 @@ export async function POST(req: NextRequest) {
       { status: 201 }
     );
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Erro ao processar feedback.';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    console.error('Unexpected feedback API error:', err);
+    return NextResponse.json({ success: false, error: 'Erro ao processar feedback.' }, { status: 500 });
   }
 }

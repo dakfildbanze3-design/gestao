@@ -47,3 +47,44 @@ export interface MyDebt {
 }
 
 export type ViewTab = 'dashboard' | 'inventory' | 'cashflow' | 'expenses' | 'reports' | 'debts' | 'mydebts' | 'settings' | 'quicksale' | 'chat';
+
+export interface SplitPaymentEntry {
+  method: string;
+  amount: number;
+}
+
+export interface StagedAIAction {
+  id: string;
+  action: string;
+  label: string;
+  destructive?: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface ActionUndoPayload {
+  restoreProducts?: Product[];
+  deleteProductIds?: string[];
+  restoreTransactions?: Transaction[];
+  deleteTransactionIds?: string[];
+  restoreDebts?: Debt[];
+  deleteDebtIds?: string[];
+  restoreMyDebts?: MyDebt[];
+  deleteMyDebtIds?: string[];
+}
+
+export interface ItemExecutionStatus {
+  status: 'pending' | 'running' | 'success' | 'error';
+  error?: string;
+}
+
+export interface AiReportRecord {
+  id: string;
+  monthKey: string;
+  monthLabel: string;
+  revenue: number;
+  expenses: number;
+  netProfit: number;
+  reportText: string;
+  createdAt: string;
+}
+

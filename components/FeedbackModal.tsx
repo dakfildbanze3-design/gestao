@@ -276,6 +276,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
                   </label>
                   <input
                     type="text"
+                    maxLength={100}
                     value={authorName}
                     onChange={(e) => setAuthorName(e.target.value)}
                     placeholder="Ex: Carlos Mateus"
@@ -289,6 +290,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
                   </label>
                   <input
                     type="text"
+                    maxLength={80}
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
                     placeholder="Ex: Mercearia, Bazar, Bar..."
@@ -305,6 +307,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
                 <textarea
                   required
                   rows={3}
+                  maxLength={1000}
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder="Escreva sua mensagem, elogio, ideia de nova função ou reporte algo a melhorar..."

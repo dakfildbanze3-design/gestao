@@ -3,7 +3,6 @@
 import React from 'react';
 import Link from 'next/link';
 import type { User } from '@supabase/supabase-js';
-import { PwaInstallButton } from '@/components/PwaInstallButton';
 import { ViewTab } from '@/types/business';
 import { ROUTE_BY_TAB, ROUTES } from '@/lib/routes';
 import {
@@ -200,9 +199,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
       <div className={`p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t flex flex-col gap-3 ${
         isDarkMode ? 'border-zinc-800 bg-black' : 'border-gray-100 bg-gray-50'
       }`}>
-        {/* PWA Install Button */}
-        <PwaInstallButton isDarkMode={isDarkMode} />
-
         {/* Dark Mode Toggle Switch */}
         <div className="flex items-center justify-between px-1">
           <span className={`text-xs font-bold flex items-center gap-1.5 ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>

@@ -48,10 +48,15 @@
     text-wrap: balance;
   }
 
-  /* Foco visível para quem usa teclado */
-  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--color-blue-500) !important;
+  /* Foco visível discreto apenas para navegação por teclado em botões/links */
+  :is(button, a):focus-visible {
+    outline: 2px solid var(--color-blue-500);
     outline-offset: 2px;
+  }
+
+  :is(input, select, textarea):focus,
+  :is(input, select, textarea):focus-visible {
+    outline: none;
   }
 
   button:not(:disabled) {

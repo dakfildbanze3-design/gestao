@@ -207,6 +207,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <input
                     type="text"
                     required={isRegisterMode}
+                    maxLength={100}
                     placeholder="Seu nome completo"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
@@ -223,6 +224,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   <Store className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
                   <input
                     type="text"
+                    maxLength={100}
                     placeholder="Ex: Mercearia Central"
                     value={businessName}
                     onChange={(e) => setBusinessName(e.target.value)}
@@ -240,6 +242,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               <input
                 type="email"
                 required
+                maxLength={160}
                 placeholder="seu.email@exemplo.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -255,6 +258,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
+                minLength={6}
+                maxLength={128}
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

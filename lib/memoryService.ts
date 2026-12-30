@@ -1,9 +1,19 @@
+import type { ActionUndoPayload, ItemExecutionStatus, StagedAIAction } from '@/types/business';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
   text: string;
   timestamp: string;
   imagePreview?: string;
+  attachmentLabel?: string;
+  pendingActions?: StagedAIAction[];
+  actionsStatus?: 'pending' | 'executing' | 'executed' | 'partial' | 'failed' | 'cancelled';
+  itemStatuses?: Record<string, ItemExecutionStatus>;
+  confirmationReason?: string;
+  disambiguationCandidates?: Array<{ label: string; action: StagedAIAction }>;
+  undoPayload?: ActionUndoPayload;
+  undoStatus?: 'available' | 'reverting' | 'reverted';
 }
 
 export interface ChatSession {

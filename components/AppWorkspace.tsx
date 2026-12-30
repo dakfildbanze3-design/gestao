@@ -4,7 +4,7 @@ import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { notify, FeedbackHost } from '@/components/Feedback';
-import { Product, Transaction, Debt, MyDebt, ViewTab } from '@/types/business';
+import { ActionUndoPayload, Product, Transaction, Debt, MyDebt, ViewTab } from '@/types/business';
 import { supabaseService } from '@/lib/supabaseService';
 import { generateId } from '@/lib/utils';
 import { User } from '@supabase/supabase-js';
@@ -30,7 +30,14 @@ import { LegalModal } from '@/components/LegalModal';
 import { ChatView } from '@/components/ChatView';
 import { AuthView } from '@/components/AuthView';
 import { OnboardingScreen, OnboardingResult } from '@/components/OnboardingScreen';
-import { executeAction, ActionCommand } from '@/lib/actionExecutor';
+import {
+  executeAction,
+  executeActionBatch,
+  revertActionUndo,
+  ActionBatchProgress,
+  ActionCommand,
+  ActionResult,
+} from '@/lib/actionExecutor';
 import { ROUTES, getRouteForTab, resolveRoute } from '@/lib/routes';
 import { Moon, Sun } from 'lucide-react';
 
@@ -361,14 +368,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setProducts((prev) => prev.filter((p) => p.id !== id));
   };
 
-  const handleAdjustStock = async (id: string, delta: number, isSale = false, customPaymentMethod?: string) => {
-    if (!ensureAuthenticated()) return;
+  const handleAdjustStock = async (id: string, delta: number, isSale = false, customPaymentMethod?: string): Promise<boolean> => {
+    if (!ensureAuthenticated()) return false;
     const targetProduct = products.find((p) => p.id === id);
-    if (!targetProduct) return;
+    if (!targetProduct) return false;
 
     if (delta < 0 && Math.abs(delta) > targetProduct.quantity) {
       notify('Quantidade em estoque insuficiente!');
-      return;
+      return false;
     }
 
     const updatedQty = Math.max(0, targetProduct.quantity + delta);
@@ -377,7 +384,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     const savedProd = await supabaseService.upsertProduct(updatedProd);
     if (!savedProd) {
       notify('Erro ao atualizar estoque na nuvem.');
-      return;
+      return false;
     }
     setProducts((prev) => prev.map((p) => (p.id === id ? updatedProd : p)));
 
@@ -399,13 +406,17 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       if (savedTx) {
         setTransactions((prev) => [newTx, ...prev]);
       } else {
-        notify('Estoque atualizado, mas houve erro ao gravar a venda no caixa.');
+        await supabaseService.upsertProduct(targetProduct);
+        setProducts((prev) => prev.map((p) => (p.id === id ? targetProduct : p)));
+        notify('Erro ao gravar a venda no caixa; alteração de estoque revertida.');
+        return false;
       }
     }
+    return true;
   };
 
-  const handleAddTransaction = async (newTx: Omit<Transaction, 'id'>) => {
-    if (!ensureAuthenticated()) return;
+  const handleAddTransaction = async (newTx: Omit<Transaction, 'id'>): Promise<boolean> => {
+    if (!ensureAuthenticated()) return false;
     const txWithId: Transaction = {
       ...newTx,
       id: generateId('tx'),
@@ -413,9 +424,10 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     const saved = await supabaseService.upsertTransaction(txWithId);
     if (!saved) {
       notify('Erro ao registrar transação na nuvem.');
-      return;
+      return false;
     }
     setTransactions((prev) => [txWithId, ...prev]);
+    return true;
   };
 
   const handleDeleteTransaction = async (id: string) => {
@@ -454,7 +466,6 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       notify('Erro ao atualizar recebimento na nuvem.');
       return;
     }
-    setDebts((prev) => prev.map((d) => (d.id === id ? updatedDebt : d)));
 
     const newTx: Transaction = {
       id: generateId('tx'),
@@ -466,9 +477,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       paymentMethod: 'M-Pesa',
     };
     const savedTx = await supabaseService.upsertTransaction(newTx);
-    if (savedTx) {
-      setTransactions((prev) => [newTx, ...prev]);
+    if (!savedTx) {
+      await supabaseService.upsertDebt(debt);
+      notify('Erro ao registrar entrada no caixa; recebimento revertido.');
+      return;
     }
+
+    setDebts((prev) => prev.map((d) => (d.id === id ? updatedDebt : d)));
+    setTransactions((prev) => [newTx, ...prev]);
   };
 
   const handleDeleteDebt = async (id: string) => {
@@ -507,7 +523,6 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       notify('Erro ao atualizar pagamento na nuvem.');
       return;
     }
-    setMyDebts((prev) => prev.map((d) => (d.id === id ? updatedDebt : d)));
 
     const newTx: Transaction = {
       id: generateId('tx'),
@@ -519,9 +534,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       paymentMethod: 'Transferência Bancária',
     };
     const savedTx = await supabaseService.upsertTransaction(newTx);
-    if (savedTx) {
-      setTransactions((prev) => [newTx, ...prev]);
+    if (!savedTx) {
+      await supabaseService.upsertMyDebt(debt);
+      notify('Erro ao registrar saída no caixa; pagamento revertido.');
+      return;
     }
+
+    setMyDebts((prev) => prev.map((d) => (d.id === id ? updatedDebt : d)));
+    setTransactions((prev) => [newTx, ...prev]);
   };
 
   const handleDeleteMyDebt = async (id: string) => {
@@ -577,7 +597,6 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       notify('Erro ao atualizar o estoque durante a venda rápida.');
       return;
     }
-    setProducts((prev) => prev.map((p) => (p.id === productId ? updatedProduct : p)));
 
     const unitPrice = customUnitPrice !== undefined && customUnitPrice > 0 ? customUnitPrice : targetProduct.salePrice;
     const subtotal = unitPrice * quantitySold;
@@ -596,11 +615,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       quantity: quantitySold,
     };
     const savedTx = await supabaseService.upsertTransaction(newTx);
-    if (savedTx) {
-      setTransactions((prev) => [newTx, ...prev]);
-    } else {
-      notify('Estoque reduzido, mas houve erro ao registrar a venda no caixa.');
+    if (!savedTx) {
+      await supabaseService.upsertProduct(targetProduct);
+      notify('Erro ao registrar a venda no caixa; alteração de estoque revertida.');
+      return;
     }
+
+    setProducts((prev) => prev.map((p) => (p.id === productId ? updatedProduct : p)));
+    setTransactions((prev) => [newTx, ...prev]);
   };
 
   const handleConfirmRestock = async (
@@ -678,6 +700,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       setMyDebts,
       setActiveTab: navigateToTab,
       setHighlightedItemId,
+      autoNavigate: false,
     });
 
     if (!result.success && result.error?.includes('Usuário não autenticado')) {
@@ -689,6 +712,70 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       actionType: result.actionType || 'DESCONHECIDO',
       message: result.message || result.error || 'Operação finalizada.',
     };
+  };
+
+  const handleExecuteAIActionBatch = async (
+    rawActions: unknown[],
+    onProgress?: (progress: ActionBatchProgress) => void
+  ): Promise<ActionResult[]> => {
+    const validCommands = rawActions.filter(
+      (a): a is ActionCommand => Boolean(a && typeof a === 'object')
+    );
+    if (validCommands.length === 0) {
+      return [{ success: false, actionType: 'DESCONHECIDO', error: 'Nenhuma ação válida foi especificada.' }];
+    }
+
+    const results = await executeActionBatch(
+      validCommands,
+      {
+        user,
+        currency: initialStorePrefs.currency,
+        products,
+        setProducts,
+        transactions,
+        setTransactions,
+        debts,
+        setDebts,
+        myDebts,
+        setMyDebts,
+        setActiveTab: navigateToTab,
+        setHighlightedItemId,
+        autoNavigate: false,
+      },
+      onProgress
+    );
+
+    if (results.some((r) => !r.success && r.error?.includes('Usuário não autenticado'))) {
+      router.push(`${ROUTES.login}?next=${encodeURIComponent(pathname || ROUTES.chat)}`);
+    }
+
+    return results;
+  };
+
+  const handleUndoAIAction = async (
+    undoPayload: ActionUndoPayload
+  ): Promise<{ success: boolean; message: string }> => {
+    const res = await revertActionUndo(undoPayload, {
+      user,
+      currency: initialStorePrefs.currency,
+      products,
+      setProducts,
+      transactions,
+      setTransactions,
+      debts,
+      setDebts,
+      myDebts,
+      setMyDebts,
+      setActiveTab: navigateToTab,
+      setHighlightedItemId,
+      autoNavigate: false,
+    });
+
+    if (!res.success && res.message.includes('Usuário não autenticado')) {
+      router.push(`${ROUTES.login}?next=${encodeURIComponent(pathname || ROUTES.chat)}`);
+    }
+
+    return res;
   };
 
   if (!routeInfo) {
@@ -799,8 +886,10 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
             }`}
           >
             <main
-              className={`flex-1 p-2 pb-[calc(8px+env(safe-area-inset-bottom))] w-full flex flex-col lg:flex-row gap-2.5 ${
-                currentTab === 'chat' ? 'h-full overflow-hidden' : 'lg:h-[100dvh] lg:overflow-hidden'
+              className={`flex-1 w-full flex flex-col lg:flex-row ${
+                currentTab === 'chat'
+                  ? 'h-full overflow-hidden p-0 gap-0'
+                  : 'p-2 pb-[calc(8px+env(safe-area-inset-bottom))] gap-2.5 lg:h-[100dvh] lg:overflow-hidden'
               }`}
             >
               <SidebarNav
@@ -808,7 +897,6 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                 setActiveTab={navigateToTab}
                 lowStockCount={lowStockProducts.length}
                 onOpenQuickSale={() => router.push(ROUTES.quicksale)}
-                onOpenFeedback={() => setIsFeedbackModalOpen(true)}
                 onOpenMenuDrawer={() => setIsMenuDrawerOpen(true)}
                 user={user}
                 onOpenAuth={(mode) => handleOpenAuth(mode)}
@@ -832,11 +920,13 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
               )}
 
               <div
-                className={`flex-1 flex flex-col gap-2.5 min-w-0 ${
-                  currentTab === 'chat' ? 'h-full overflow-hidden' : 'lg:h-full lg:overflow-y-auto overscroll-contain'
+                className={`flex-1 flex flex-col min-w-0 ${
+                  currentTab === 'chat'
+                    ? 'h-full overflow-hidden gap-0'
+                    : 'gap-2.5 lg:h-full lg:overflow-y-auto overscroll-contain'
                 }`}
               >
-                <PwaInstallBanner isDarkMode={isDarkMode} />
+                {currentTab !== 'chat' && <PwaInstallBanner isDarkMode={isDarkMode} />}
 
                 {currentTab === 'dashboard' && (
                   <RestockAlertsBanner
@@ -846,7 +936,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                   />
                 )}
 
-                <div className={`flex flex-col gap-2.5 ${currentTab === 'chat' ? 'flex-1 h-full min-h-0' : ''}`}>
+                <div className={`flex flex-col ${currentTab === 'chat' ? 'flex-1 h-full min-h-0 gap-0' : 'gap-2.5'}`}>
                   {currentTab === 'dashboard' && (
                     <DashboardView
                       products={products}
@@ -960,6 +1050,8 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                     <ReportsView
                       products={products}
                       transactions={transactions}
+                      debts={debts}
+                      myDebts={myDebts}
                       storeName={initialStorePrefs.storeName}
                       currency={initialStorePrefs.currency}
                       taxRate={initialStorePrefs.taxRate}
@@ -977,6 +1069,8 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       isDarkMode={isDarkMode}
                       onBackToDashboard={() => navigateToTab('dashboard')}
                       onExecuteAIAction={handleExecuteAIAction}
+                      onExecuteAIActionBatch={handleExecuteAIActionBatch}
+                      onUndoAIAction={handleUndoAIAction}
                       user={user}
                       onOpenAuth={(mode) => handleOpenAuth(mode)}
                       onOpenProductDetail={(prod) => {

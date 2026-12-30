@@ -256,7 +256,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         const totalCostVal = (qty * buyPrice).toFixed(2);
         const totalSaleVal = (qty * sellPrice).toFixed(2);
 
-        const escapeCell = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+        const escapeCell = (val: unknown) => {
+          const raw = String(val ?? '');
+          const trimmed = raw.trimStart();
+          const isNumeric = /^-?\d+(?:\.\d+)?$/.test(trimmed);
+          const safe = !isNumeric && /^[=+\-@\t\r]/.test(trimmed) ? `'${raw}` : raw;
+          return `"${safe.replace(/"/g, '""')}"`;
+        };
 
         return [
           escapeCell(p.id),
@@ -302,16 +308,133 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  // 3. Handle File Upload & Validation for Restore
+  // 3. Handle File Upload & Strict Schema Validation for Restore
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setFeedbackMessage({
+        type: 'error',
+        text: 'O ficheiro de backup excede o tamanho máximo permitido de 10 MB.',
+      });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    const toSafeNonNeg = (val: unknown, fallback = 0) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? n : fallback;
+    };
+
+    const sanitizeProducts = (list: unknown): Product[] => {
+      if (!Array.isArray(list)) return [];
+      const out: Product[] = [];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const name = typeof r.name === 'string' ? r.name.trim() : '';
+        if (!name) continue;
+        const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `prod-${Date.now()}-${out.length}`;
+        out.push({
+          id,
+          sku: typeof r.sku === 'string' && r.sku.trim() ? r.sku.trim() : `SKU-${out.length + 1}`,
+          name,
+          category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : 'Geral',
+          quantity: Math.round(toSafeNonNeg(r.quantity, 0)),
+          minQuantity: Math.round(toSafeNonNeg(r.minQuantity, 5)),
+          purchasePrice: Number(toSafeNonNeg(r.purchasePrice, 0).toFixed(2)),
+          salePrice: Number(toSafeNonNeg(r.salePrice, 0).toFixed(2)),
+          unit: typeof r.unit === 'string' && r.unit.trim() ? r.unit.trim() : 'un',
+          description: typeof r.description === 'string' ? r.description : undefined,
+          paymentMethod: typeof r.paymentMethod === 'string' ? r.paymentMethod : undefined,
+        });
+      }
+      return out;
+    };
+
+    const sanitizeTransactions = (list: unknown): Transaction[] => {
+      if (!Array.isArray(list)) return [];
+      const out: Transaction[] = [];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const description = typeof r.description === 'string' ? r.description.trim() : '';
+        const amount = toSafeNonNeg(r.amount, -1);
+        if (!description || amount < 0) continue;
+        const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `tx-${Date.now()}-${out.length}`;
+        const rawQty = r.quantity !== undefined && r.quantity !== null ? Number(r.quantity) : undefined;
+        out.push({
+          id,
+          date: typeof r.date === 'string' && r.date.trim() ? r.date.trim() : new Date().toISOString().slice(0, 10),
+          type: r.type === 'expense' ? 'expense' : 'income',
+          category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : 'Geral',
+          description,
+          amount: Number(amount.toFixed(2)),
+          paymentMethod: typeof r.paymentMethod === 'string' && r.paymentMethod.trim() ? r.paymentMethod.trim() : 'Numerário',
+          productId: typeof r.productId === 'string' && r.productId.trim() ? r.productId.trim() : undefined,
+          quantity: rawQty !== undefined && Number.isFinite(rawQty) && rawQty > 0 ? Math.round(rawQty) : undefined,
+        });
+      }
+      return out;
+    };
+
+    const sanitizeDebts = (list: unknown): Debt[] => {
+      if (!Array.isArray(list)) return [];
+      const out: Debt[] = [];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const clientName = typeof r.clientName === 'string' ? r.clientName.trim() : '';
+        const amount = toSafeNonNeg(r.amount, -1);
+        if (!clientName || amount < 0) continue;
+        const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `debt-${Date.now()}-${out.length}`;
+        out.push({
+          id,
+          clientName,
+          phone: typeof r.phone === 'string' ? r.phone : undefined,
+          amount: Number(amount.toFixed(2)),
+          description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : 'Dívida restaurada',
+          date: typeof r.date === 'string' && r.date.trim() ? r.date.trim() : new Date().toISOString().slice(0, 10),
+          status: r.status === 'paid' ? 'paid' : 'pending',
+          dueDate: typeof r.dueDate === 'string' ? r.dueDate : undefined,
+        });
+      }
+      return out;
+    };
+
+    const sanitizeMyDebts = (list: unknown): MyDebt[] => {
+      if (!Array.isArray(list)) return [];
+      const out: MyDebt[] = [];
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const r = item as Record<string, unknown>;
+        const creditorName = typeof r.creditorName === 'string' ? r.creditorName.trim() : '';
+        const amount = toSafeNonNeg(r.amount, -1);
+        if (!creditorName || amount < 0) continue;
+        const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `mydebt-${Date.now()}-${out.length}`;
+        out.push({
+          id,
+          creditorName,
+          phone: typeof r.phone === 'string' ? r.phone : undefined,
+          amount: Number(amount.toFixed(2)),
+          description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : 'Conta a pagar restaurada',
+          date: typeof r.date === 'string' && r.date.trim() ? r.date.trim() : new Date().toISOString().slice(0, 10),
+          status: r.status === 'paid' ? 'paid' : 'pending',
+          dueDate: typeof r.dueDate === 'string' ? r.dueDate : undefined,
+        });
+      }
+      return out;
+    };
 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
         const content = event.target?.result as string;
         const parsed = JSON.parse(content);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('Estrutura JSON inválida.');
+        }
 
         let incomingProducts: Product[] = [];
         let incomingTransactions: Transaction[] = [];
@@ -321,20 +444,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         let incomingDate = '';
         let incomingVersion = '';
 
-        if (parsed.data && parsed.metadata) {
-          incomingProducts = Array.isArray(parsed.data.products) ? parsed.data.products : [];
-          incomingTransactions = Array.isArray(parsed.data.transactions) ? parsed.data.transactions : [];
-          incomingDebts = Array.isArray(parsed.data.debts) ? parsed.data.debts : [];
-          incomingMyDebts = Array.isArray(parsed.data.myDebts) ? parsed.data.myDebts : [];
-          incomingStoreName = parsed.metadata.storeName || '';
-          incomingDate = parsed.metadata.exportDate || '';
-          incomingVersion = parsed.metadata.version || '2.5.0';
+        if (parsed.data && parsed.metadata && typeof parsed.data === 'object') {
+          incomingProducts = sanitizeProducts(parsed.data.products);
+          incomingTransactions = sanitizeTransactions(parsed.data.transactions);
+          incomingDebts = sanitizeDebts(parsed.data.debts);
+          incomingMyDebts = sanitizeMyDebts(parsed.data.myDebts);
+          incomingStoreName = typeof parsed.metadata.storeName === 'string' ? parsed.metadata.storeName.trim() : '';
+          incomingDate = typeof parsed.metadata.exportDate === 'string' ? parsed.metadata.exportDate : '';
+          incomingVersion = typeof parsed.metadata.version === 'string' ? parsed.metadata.version : '2.5.0';
         } else if (Array.isArray(parsed.products) || Array.isArray(parsed.transactions)) {
-          incomingProducts = Array.isArray(parsed.products) ? parsed.products : [];
-          incomingTransactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-          incomingDebts = Array.isArray(parsed.debts) ? parsed.debts : [];
-          incomingMyDebts = Array.isArray(parsed.myDebts) ? parsed.myDebts : [];
-          incomingDate = parsed.exportDate || '';
+          incomingProducts = sanitizeProducts(parsed.products);
+          incomingTransactions = sanitizeTransactions(parsed.transactions);
+          incomingDebts = sanitizeDebts(parsed.debts);
+          incomingMyDebts = sanitizeMyDebts(parsed.myDebts);
+          incomingDate = typeof parsed.exportDate === 'string' ? parsed.exportDate : '';
           incomingVersion = '1.0 (Legado)';
         } else {
           throw new Error('Formato de arquivo inválido. O arquivo selecionado não contém uma estrutura de backup reconhecida.');
@@ -369,6 +492,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleConfirmRestore = async (mergeMode: 'replace' | 'merge') => {
     if (!restorePreview) return;
     setIsRestoring(true);
+    setFeedbackMessage(null);
 
     try {
       let finalProducts = [...restorePreview.products];
@@ -398,14 +522,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         finalMyDebts = Array.from(myDebtMap.values());
       }
 
+      if (supabaseService.isReady()) {
+        if (mergeMode === 'replace') {
+          const cleared = await supabaseService.deleteOperationalData();
+          if (!cleared) {
+            throw new Error('Não foi possível limpar os dados antigos na nuvem antes da substituição.');
+          }
+        }
+
+        const syncRes = await supabaseService.syncAllToSupabase(
+          finalProducts,
+          finalTransactions,
+          finalDebts,
+          finalMyDebts
+        );
+        if (!syncRes.success) {
+          throw new Error(syncRes.message || 'Falha ao sincronizar backup com a nuvem.');
+        }
+
+        if (restorePreview.storeName && mergeMode === 'replace') {
+          await supabaseService.saveSettings({
+            storeName: restorePreview.storeName,
+            currency,
+            taxRate,
+          });
+        }
+      }
+
       if (typeof window !== 'undefined' && restorePreview.storeName && mergeMode === 'replace') {
         localStorage.setItem('business_store_name', restorePreview.storeName);
         setStoreName(restorePreview.storeName);
         onPrefsSaved?.({ storeName: restorePreview.storeName, currency, taxRate });
-      }
-
-      if (supabaseService.isReady()) {
-        await supabaseService.syncAllToSupabase(finalProducts, finalTransactions, finalDebts, finalMyDebts);
       }
 
       if (onRestoreData) {
@@ -744,8 +891,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={async () => {
               if (await askConfirm('ATENÇÃO CRÍTICA: Deseja realmente apagar todos os registros da sua conta (nuvem e dispositivo)? Certifique-se de que já descarregou uma cópia de segurança antes.')) {
                 setIsResetting(true);
-                await onResetData();
+                const result = await onResetData();
                 setIsResetting(false);
+                if (result !== false) {
+                  setFeedbackMessage({
+                    type: 'success',
+                    text: 'Todos os registros da sua conta foram removidos.',
+                  });
+                  setTimeout(() => setFeedbackMessage(null), 4000);
+                }
               }
             }}
             className="flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold py-1.5 px-3 rounded-md text-xs transition-colors shadow-xs shrink-0"

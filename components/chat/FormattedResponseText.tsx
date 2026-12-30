@@ -8,13 +8,19 @@ import {
   Package,
   ArrowUpRight,
   ExternalLink,
+  RotateCcw,
+  Loader2,
 } from 'lucide-react';
-import { ViewTab } from '@/types/business';
+import type { ActionUndoPayload, ViewTab } from '@/types/business';
+import { copyTextToClipboard } from './chatUtils';
 
 interface FormattedResponseTextProps {
   text: string;
   isDarkMode: boolean;
   timestamp?: string;
+  undoPayload?: ActionUndoPayload;
+  undoStatus?: 'available' | 'reverting' | 'reverted';
+  onUndo?: () => void;
   onNavigateToProduct?: (productId: string) => void;
   onNavigateToTab?: (tab: ViewTab) => void;
 }
@@ -23,15 +29,20 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
   text,
   isDarkMode,
   timestamp,
+  undoPayload,
+  undoStatus,
+  onUndo,
   onNavigateToProduct,
   onNavigateToTab,
 }) => {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const lines = text.split('\n');
@@ -48,7 +59,7 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
         return (
           <strong
             key={idx}
-            className={`font-black ${isDarkMode ? 'text-white' : 'text-gray-900'}`}
+            className={`font-semibold ${isDarkMode ? 'text-white' : 'text-zinc-950'}`}
           >
             {inner}
           </strong>
@@ -71,14 +82,12 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
                 e.stopPropagation();
                 onNavigateToProduct?.(prodId);
               }}
-              className="inline-flex items-center gap-1.5 my-1 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/70 dark:hover:bg-blue-900/80 text-blue-600 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-bold text-sm sm:text-base transition-colors pressable shadow-xs cursor-pointer group/btn"
+              className="inline-flex items-center gap-1.5 my-0.5 mr-1.5 px-2.5 py-0.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15 text-[#2563eb] dark:text-[#60a5fa] border border-zinc-200 dark:border-white/10 font-medium text-[13px] transition-colors cursor-pointer group/btn focus-visible:outline-none"
               title={`Ver detalhes de ${label}`}
             >
-              <Package className="w-4 h-4 text-blue-600 dark:text-blue-400 group-hover/btn:scale-110 transition-transform" />
-              <span className="underline decoration-blue-300 dark:decoration-blue-600 underline-offset-2">
-                {label}
-              </span>
-              <ArrowUpRight className="w-4 h-4 opacity-70 group-hover/btn:opacity-100 group-hover/btn:translate-x-0.5 transition-transform" />
+              <Package className="w-3.5 h-3.5 shrink-0" />
+              <span>{label}</span>
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-70 group-hover/btn:opacity-100 transition-opacity" />
             </button>
           );
         }
@@ -94,7 +103,7 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
                 e.stopPropagation();
                 onNavigateToTab?.(tabName);
               }}
-              className="inline-flex items-center gap-1.5 my-1 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-gray-800 dark:text-gray-200 font-bold text-xs sm:text-sm transition-colors pressable cursor-pointer"
+              className="inline-flex items-center gap-1 my-0.5 mr-1.5 px-2.5 py-0.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-white/10 font-medium text-[13px] transition-colors cursor-pointer focus-visible:outline-none"
             >
               <span>{label}</span>
               <ChevronRight className="w-3.5 h-3.5" />
@@ -108,7 +117,7 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
             href={target}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 underline font-bold hover:opacity-80 transition-opacity"
+            className="inline-flex items-center gap-1 text-[#2563eb] dark:text-[#60a5fa] underline underline-offset-2 font-medium hover:opacity-80 transition-opacity"
           >
             <span>{label}</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -121,8 +130,8 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
   };
 
   return (
-    <div className="relative group/msg w-full flex flex-col gap-2">
-      <div className="flex flex-col gap-3 text-xl sm:text-2xl leading-relaxed text-gray-800 dark:text-gray-200 font-medium">
+    <div className="relative group/msg w-full flex flex-col gap-1">
+      <div className="flex flex-col gap-1 text-[15px] leading-[1.45] text-zinc-800 dark:text-zinc-100 font-normal tabular-nums">
         {lines.map((line, lineIdx) => {
           const trimmed = line.trim();
           if (!trimmed) return null;
@@ -133,10 +142,24 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
           if (isBullet) {
             const bulletContent = trimmed.replace(/^[•\-*]\s*/, '');
             return (
-              <div key={lineIdx} className="flex items-start gap-3 py-1 transition-colors">
-                <div className="mt-3 shrink-0 w-2.5 h-2.5 rounded-full bg-gray-400 dark:bg-gray-500" />
-                <div className="flex-1 text-xl sm:text-2xl leading-relaxed">
+              <div key={lineIdx} className="flex items-start gap-2">
+                <span className="mt-[8px] shrink-0 w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500" />
+                <div className="flex-1 text-[15px] leading-[1.45]">
                   {renderInlineContent(bulletContent)}
+                </div>
+              </div>
+            );
+          }
+
+          const numberedMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
+          if (numberedMatch) {
+            return (
+              <div key={lineIdx} className="flex items-start gap-2">
+                <span className="shrink-0 font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums">
+                  {numberedMatch[1]}
+                </span>
+                <div className="flex-1 text-[15px] leading-[1.45]">
+                  {renderInlineContent(numberedMatch[2])}
                 </div>
               </div>
             );
@@ -144,15 +167,15 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
 
           if (
             trimmed.startsWith('#') ||
-            (trimmed.startsWith('**') && trimmed.endsWith('**') && trimmed.length < 60)
+            (trimmed.startsWith('**') && trimmed.endsWith('**') && trimmed.length < 70)
           ) {
             const headerText = trimmed.replace(/^#+\s*/, '').replace(/^\*\*/, '').replace(/\*\*$/, '');
             return (
               <h4
                 key={lineIdx}
-                className={`text-2xl sm:text-3xl font-black tracking-tight mt-2 flex items-center gap-2 ${
-                  isDarkMode ? 'text-white' : 'text-gray-900'
-                }`}
+                className={`text-[15px] sm:text-base font-semibold tracking-tight leading-snug ${
+                  lineIdx > 0 ? 'mt-1.5' : ''
+                } ${isDarkMode ? 'text-white' : 'text-zinc-950'}`}
               >
                 {headerText}
               </h4>
@@ -160,30 +183,62 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
           }
 
           return (
-            <p key={lineIdx} className="text-xl sm:text-2xl leading-relaxed">
+            <p key={lineIdx} className="text-[15px] leading-[1.45]">
               {renderInlineContent(trimmed)}
             </p>
           );
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-gray-400 dark:text-gray-500 pt-1">
+      {/* Unified subtle action bar below AI prose */}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-zinc-400 dark:text-zinc-500">
         <button
+          type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1 hover:text-gray-900 dark:hover:text-white transition-colors p-1"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors focus-visible:outline-none"
           title="Copiar resposta"
+          aria-label="Copiar resposta"
         >
           {copied ? (
             <>
-              <Check className="w-4 h-4 text-emerald-500" />
-              <span className="text-emerald-500 font-bold text-xs">Copiado</span>
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
+              <span className="text-emerald-600 dark:text-emerald-400 font-medium">Copiado</span>
             </>
           ) : (
-            <Copy className="w-4 h-4" />
+            <>
+              <Copy className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Copiar</span>
+            </>
           )}
         </button>
+
+        {undoPayload && onUndo && (
+          undoStatus === 'reverted' ? (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 px-1.5 py-0.5">
+              <Check className="w-3.5 h-3.5" />
+              <span>Alteração desfeita</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={undoStatus === 'reverting'}
+              onClick={onUndo}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors disabled:opacity-50 focus-visible:outline-none"
+            >
+              {undoStatus === 'reverting' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563eb]" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              )}
+              <span>{undoStatus === 'reverting' ? 'Revertendo...' : 'Desfazer alteração'}</span>
+            </button>
+          )
+        )}
+
         {timestamp && (
-          <span className="text-xs font-medium text-gray-400 dark:text-gray-500">{timestamp}</span>
+          <span className="ml-auto text-[11px] font-normal text-zinc-400 dark:text-zinc-500 tabular-nums">
+            {timestamp}
+          </span>
         )}
       </div>
     </div>

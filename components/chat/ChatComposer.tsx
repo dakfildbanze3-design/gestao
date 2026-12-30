@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
-import { Send, Plus, Paperclip, X, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Plus, Paperclip, X, Sparkles, Mic, Square, Trash2 } from 'lucide-react';
+import { notify } from '@/components/Feedback';
 
 interface ChatComposerProps {
   message: string;
@@ -16,8 +17,12 @@ interface ChatComposerProps {
   onFileUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onRemoveAttachedFile: () => void;
   onSubmit: () => void;
+  onStopGeneration?: () => void;
+  onSubmitAudio?: (audioFile: File) => void;
   onOpenAuth?: (initialMode?: 'login' | 'register') => void;
 }
+
+const MAX_ATTACHMENT_BYTES = 4.5 * 1024 * 1024;
 
 export const ChatComposer: React.FC<ChatComposerProps> = ({
   message,
@@ -32,25 +37,189 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   onFileUpload,
   onRemoveAttachedFile,
   onSubmit,
+  onStopGeneration,
+  onSubmitAudio,
   onOpenAuth,
 }) => {
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const cancelRecordingRef = useRef(false);
+
+  const cleanupRecording = () => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    chunksRef.current = [];
+    setIsRecording(false);
+    setRecordingSec(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelRecordingRef.current = true;
+      cleanupRecording();
+    };
+  }, []);
+
+  const handleOpenFilePicker = () => {
+    if (!isAuthenticated) {
+      onOpenAuth?.('login');
+      return;
+    }
+    if (isLoading) return;
+    fileInputRef.current?.click();
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const lowerName = file.name.toLowerCase();
+    const isSupportedType =
+      file.type.startsWith('image/') ||
+      file.type === 'application/pdf' ||
+      file.type === 'text/plain' ||
+      file.type === 'text/csv' ||
+      lowerName.endsWith('.pdf') ||
+      lowerName.endsWith('.txt') ||
+      lowerName.endsWith('.csv');
+
+    if (!isSupportedType) {
+      notify('Formato não suportado. Envie imagem, PDF, TXT ou CSV.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      notify('O ficheiro excede o limite de 4,5 MB. Reduza o tamanho antes de anexar.');
+      e.target.value = '';
+      return;
+    }
+
+    onFileUpload(e);
+    e.target.value = '';
+  };
+
+  const handleStartRecording = async () => {
+    if (!isAuthenticated) {
+      onOpenAuth?.('login');
+      return;
+    }
+    if (typeof window === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      notify('O seu navegador não suporta gravação de voz.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const supportedMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      cancelRecordingRef.current = false;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          chunksRef.current.push(e.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const shouldCancel = cancelRecordingRef.current;
+        const mime = recorder.mimeType || supportedMime || 'audio/webm';
+        const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: mime });
+        cleanupRecording();
+
+        if (!shouldCancel && blob.size > 0 && onSubmitAudio) {
+          const audioFile = new File([blob], `voz-${Date.now()}.${ext}`, { type: mime });
+          onSubmitAudio(audioFile);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      setRecordingSec(0);
+
+      timerRef.current = window.setInterval(() => {
+        setRecordingSec((s) => {
+          if (s >= 119) {
+            recorder.stop();
+            return 120;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch (err) {
+      cleanupRecording();
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        notify('Nenhum microfone foi detetado neste dispositivo.');
+      } else {
+        notify('Permissão de microfone negada ou bloqueada pelo navegador.');
+      }
+    }
+  };
+
+  const handleStopAndSendRecording = () => {
+    cancelRecordingRef.current = false;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecording();
+    }
+  };
+
+  const handleCancelRecording = () => {
+    cancelRecordingRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecording();
+    }
+  };
+
+  const formatDuration = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
+
+  const canSubmit = (Boolean(message.trim()) || Boolean(attachedFile)) && !isLoading;
+
   return (
-    <div className="shrink-0 mb-0">
+    <div className="shrink-0 w-full max-w-3xl mx-auto px-3 sm:px-6 pb-3 sm:pb-5 pt-1.5">
       {!isAuthenticated && (
-        <div className="mb-1.5 p-2 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 shadow-xs">
+        <div className="mb-2 px-3 py-2 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="font-bold">
-              Apenas utilizadores autenticados podem conversar com a IA e dar comandos.
+            <span className="font-medium">
+              Inicie sessão para conversar com o assistente e registar comandos.
             </span>
           </div>
           {onOpenAuth && (
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="bg-blue-600 hover:bg-blue-700 text-white font-black px-2.5 py-1 rounded-lg text-xs transition-colors shrink-0 shadow-xs"
+              className="bg-[#2563eb] hover:bg-[#1d4ed8] text-white font-semibold px-3 py-1.5 rounded-lg text-xs transition-colors shrink-0 focus-visible:outline-none"
             >
-              Entrar / Cadastrar
+              Entrar
             </button>
           )}
         </div>
@@ -59,48 +228,50 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onSubmit();
+          if (canSubmit) onSubmit();
         }}
-        className={`flex flex-col rounded-2xl border shadow-sm transition-[border-color,box-shadow] duration-150 p-3 gap-2 ${
+        className={`flex flex-col rounded-[26px] border transition-[border-color,box-shadow] duration-150 px-3.5 py-2.5 gap-1.5 ${
           isDarkMode
-            ? 'bg-zinc-800 border-zinc-700 text-white'
-            : 'bg-gray-200 border-gray-300 text-gray-900'
+            ? 'bg-[#2f2f2f] border-white/10 focus-within:border-white/25 text-zinc-100 shadow-[0_2px_14px_rgba(0,0,0,0.28)]'
+            : 'bg-white border-zinc-200 focus-within:border-zinc-400 text-zinc-900 shadow-[0_2px_12px_rgba(0,0,0,0.06)]'
         }`}
       >
         <input
           type="file"
           ref={fileInputRef}
-          onChange={onFileUpload}
+          onChange={handleFileInputChange}
           className="hidden"
-          accept="image/*,.pdf,.doc,.docx,.txt"
+          accept="image/*,.pdf,.txt,.csv"
         />
 
         {attachedFile && (
-          <div className="relative inline-block self-start mb-1 group">
+          <div className="relative inline-block self-start pt-0.5 pb-1 group">
             {attachedFilePreview ? (
-              <div className="relative rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 max-w-[200px] max-h-[160px] p-1">
+              <div className="relative rounded-2xl overflow-hidden border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-[#212121] max-w-[180px] max-h-[140px] p-1">
                 <img
                   src={attachedFilePreview}
-                  alt="Preview"
-                  className="w-auto h-auto max-w-full max-h-[150px] object-contain rounded-lg mx-auto"
+                  alt="Pré-visualização do anexo"
+                  className="w-auto h-auto max-w-full max-h-[130px] object-contain rounded-xl mx-auto"
                 />
                 <button
                   type="button"
                   onClick={onRemoveAttachedFile}
-                  className="absolute top-1 right-1 p-1 bg-black/70 hover:bg-black text-white rounded-full transition-colors shadow-sm"
+                  className="absolute top-1.5 right-1.5 p-1 bg-black/75 hover:bg-black text-white rounded-full transition-colors focus-visible:outline-none"
                   title="Remover imagem"
+                  aria-label="Remover imagem"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-xs font-medium">
-                <Paperclip className="w-3.5 h-3.5" />
-                <span className="truncate max-w-[160px]">{attachedFile.name}</span>
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-white/10 bg-zinc-100 dark:bg-[#212121] text-zinc-700 dark:text-zinc-200 text-xs font-medium">
+                <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[180px]">{attachedFile.name}</span>
                 <button
                   type="button"
                   onClick={onRemoveAttachedFile}
-                  className="hover:text-rose-500 transition-colors p-0.5"
+                  className="hover:text-rose-500 transition-colors p-0.5 focus-visible:outline-none"
+                  aria-label="Remover ficheiro"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -109,49 +280,112 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           </div>
         )}
 
-        <textarea
-          ref={textareaRef}
-          value={message}
-          onChange={(e) => {
-            onMessageChange(e.target.value);
-            e.target.style.height = 'auto';
-            e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              onSubmit();
-            }
-          }}
-          placeholder="Digita seu comando ou sua questão..."
-          rows={1}
-          className="w-full min-h-[44px] max-h-[160px] overflow-y-auto bg-transparent focus:outline-none border-none ring-0 focus:ring-0 text-base sm:text-lg font-medium placeholder-gray-500 dark:placeholder-gray-400 resize-none py-1.5 px-1 text-gray-900 dark:text-gray-100"
-        />
+        {isRecording ? (
+          <div className="flex items-center justify-between gap-3 py-1.5 px-1">
+            <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400 font-medium text-sm tabular-nums">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+              <span>Gravando áudio · {formatDuration(recordingSec)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCancelRecording}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 text-xs font-medium hover:bg-zinc-200 dark:hover:bg-white/15 transition-colors focus-visible:outline-none"
+                title="Descartar gravação"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Descartar</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleStopAndSendRecording}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-medium transition-colors focus-visible:outline-none"
+                title="Enviar áudio"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Enviar áudio</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <textarea
+            ref={textareaRef}
+            value={message}
+            onChange={(e) => {
+              onMessageChange(e.target.value);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (canSubmit) onSubmit();
+              }
+            }}
+            placeholder="Pergunte algo ou dê um comando (ex: vendi 2 águas por M-Pesa)..."
+            rows={1}
+            className="w-full min-h-[28px] max-h-[160px] overflow-y-auto bg-transparent outline-none focus:outline-none focus-visible:outline-none border-none ring-0 focus:ring-0 text-[15px] sm:text-base leading-6 font-normal placeholder-zinc-400 dark:placeholder-zinc-400 resize-none py-1 px-1.5 text-zinc-900 dark:text-zinc-100"
+          />
+        )}
 
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className={
-              isDarkMode
-                ? 'p-2 rounded-xl transition-colors shrink-0 flex items-center justify-center text-gray-300 hover:text-white hover:bg-zinc-700'
-                : 'p-2 rounded-xl transition-colors shrink-0 flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-gray-300'
-            }
-            title="Anexar ficheiro ou imagem"
-          >
-            <Plus className="w-5 h-5" />
-          </button>
+        {!isRecording && (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={handleOpenFilePicker}
+                className="w-9 h-9 rounded-full transition-colors flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:outline-none"
+                title="Anexar foto, PDF, TXT ou CSV"
+                aria-label="Anexar foto, PDF, TXT ou CSV"
+              >
+                <Plus className="w-5 h-5" />
+              </button>
+            </div>
 
-          <button
-            type="submit"
-            disabled={!message.trim() || isLoading}
-            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold p-2.5 rounded-xl transition-colors flex items-center justify-center shrink-0 shadow-xs"
-            title="Enviar mensagem"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </div>
+            <div className="flex items-center gap-1.5">
+              {onSubmitAudio && (
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={handleStartRecording}
+                  className="w-9 h-9 rounded-full transition-colors flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:outline-none"
+                  title="Ditar comando ou pergunta por voz"
+                  aria-label="Ditar por voz"
+                >
+                  <Mic className="w-[18px] h-[18px]" />
+                </button>
+              )}
+
+              {isLoading && onStopGeneration ? (
+                <button
+                  type="button"
+                  onClick={onStopGeneration}
+                  className="w-9 h-9 rounded-full bg-zinc-900 hover:bg-zinc-700 dark:bg-white dark:hover:bg-zinc-200 text-white dark:text-zinc-900 transition-colors flex items-center justify-center shrink-0 focus:outline-none focus-visible:outline-none"
+                  title="Parar de enviar"
+                  aria-label="Parar de enviar"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="w-9 h-9 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-700 dark:disabled:text-zinc-500 text-white transition-colors flex items-center justify-center shrink-0 focus:outline-none focus-visible:outline-none"
+                  title="Enviar mensagem"
+                  aria-label="Enviar mensagem"
+                >
+                  <ArrowUp className="w-[18px] h-[18px] stroke-[2.25]" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </form>
+
+      <p className="hidden sm:block text-center text-[11px] text-zinc-400 dark:text-zinc-500 mt-1.5">
+        Aceita texto, voz, fotos de faturas, PDF e CSV.
+      </p>
     </div>
   );
 };

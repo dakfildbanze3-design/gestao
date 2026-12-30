@@ -27,9 +27,9 @@ interface CashFlowViewProps {
   products?: Product[];
   currency?: string;
   taxRate?: number;
-  onAddTransaction: (transaction: Omit<Transaction, 'id'>) => void | Promise<void>;
+  onAddTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<boolean | void> | void;
   onDeleteTransaction: (id: string) => void | Promise<void>;
-  onAdjustStock?: (id: string, delta: number, isSale?: boolean, customPaymentMethod?: string) => void | Promise<void>;
+  onAdjustStock?: (id: string, delta: number, isSale?: boolean, customPaymentMethod?: string) => Promise<boolean | void> | void;
   defaultType?: 'income' | 'expense';
   onBackToDashboard?: () => void;
   setActiveTab?: (tab: ViewTab) => void;
@@ -148,13 +148,16 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
       return;
     }
 
-    // Close stock first without generating a duplicate sale transaction (isSale = false)
+    // Deduct stock first without generating a duplicate sale transaction (isSale = false)
+    let stockAdjusted = false;
     if (selectedProd && onAdjustStock) {
-      await onAdjustStock(selectedProd.id, -quantitySold, false, paymentMethod);
+      const ok = await onAdjustStock(selectedProd.id, -quantitySold, false, paymentMethod);
+      if (ok === false) return;
+      stockAdjusted = true;
     }
 
     const taxNote = includeTax && taxRate > 0 ? ` [IVA ${taxRate}% incl.]` : '';
-    await onAddTransaction({
+    const txOk = await onAddTransaction({
       type: 'income',
       amount: Number(amount),
       category: category || 'Venda',
@@ -164,6 +167,13 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
       productId: selectedProd?.id,
       quantity: selectedProd ? quantitySold : undefined,
     });
+
+    if (txOk === false) {
+      if (stockAdjusted && selectedProd && onAdjustStock) {
+        await onAdjustStock(selectedProd.id, quantitySold, false, paymentMethod);
+      }
+      return;
+    }
 
     setIsModalOpen(false);
   };

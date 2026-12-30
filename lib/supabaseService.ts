@@ -1,6 +1,6 @@
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
-import { Product, Transaction, Debt, MyDebt } from '@/types/business';
-import { ChatSession, ChatMessage } from './memoryService';
+import { Product, Transaction, Debt, MyDebt, AiReportRecord } from '@/types/business';
+import { ChatSession, ChatMessage, LongTermMemory } from './memoryService';
 import { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 
 export interface UserProfile {
@@ -214,33 +214,38 @@ export const supabaseService = {
           }
         }
 
-        try {
-          await supabase.from('profiles').upsert({
-            id: data.user.id,
-            full_name: metadata?.full_name || '',
-            business_name: businessName || 'Meu Negócio',
-            avatar_url: resolvedAvatarUrl,
-            email,
-            updated_at: new Date().toISOString(),
-          });
-        } catch (profileErr) {
-          console.log('Profiles table upsert error:', profileErr);
-        }
-
-        if (businessName && activeSession) {
+        if (activeSession) {
           try {
-            await supabase.from('settings').upsert(
-              {
-                user_id: data.user.id,
-                store_name: businessName,
-                currency: 'MT (Meticais)',
-                tax_rate: 0,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'user_id' }
-            );
-          } catch (settingsErr) {
-            console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
+            await supabase.from('profiles').upsert({
+              id: data.user.id,
+              full_name: metadata?.full_name || '',
+              business_name: businessName || 'Meu Negócio',
+              avatar_url: resolvedAvatarUrl,
+              email,
+              updated_at: new Date().toISOString(),
+            });
+          } catch (profileErr) {
+            console.log('Profiles table upsert error:', profileErr);
+          }
+
+          if (businessName) {
+            try {
+              const { error: settingsErr } = await supabase.from('settings').upsert(
+                {
+                  user_id: data.user.id,
+                  store_name: businessName,
+                  currency: 'MT (Meticais)',
+                  tax_rate: 0,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: 'user_id' }
+              );
+              if (settingsErr) {
+                console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr.message);
+              }
+            } catch (settingsErr) {
+              console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
+            }
           }
         }
       }
@@ -818,6 +823,129 @@ export const supabaseService = {
     }
   },
 
+  // AI LONG-TERM MEMORY
+  async fetchLongTermMemory(): Promise<LongTermMemory | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return null;
+
+    try {
+      const { data, error } = await supabase
+        .from('ai_long_term_memory')
+        .select('preferences, key_facts, goals, updated_at')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error || !data) return null;
+      return {
+        language: 'Português (Moçambique)',
+        preferences: Array.isArray(data.preferences) ? data.preferences.map(String) : [],
+        keyFacts: Array.isArray(data.key_facts) ? data.key_facts.map(String) : [],
+        goals: Array.isArray(data.goals) ? data.goals.map(String) : [],
+        lastUpdated: data.updated_at || new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async saveLongTermMemory(memory: LongTermMemory): Promise<boolean> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return false;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return false;
+
+    try {
+      const { error } = await supabase.from('ai_long_term_memory').upsert(
+        {
+          user_id: userId,
+          preferences: Array.isArray(memory.preferences) ? memory.preferences.slice(0, 30) : [],
+          key_facts: Array.isArray(memory.keyFacts) ? memory.keyFacts.slice(0, 40) : [],
+          goals: Array.isArray(memory.goals) ? memory.goals.slice(0, 20) : [],
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      );
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  // AI EXECUTIVE REPORTS HISTORY
+  async fetchAiReports(): Promise<AiReportRecord[] | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return [];
+
+    try {
+      const { data, error } = await supabase
+        .from('ai_reports')
+        .select('id, month_key, month_label, revenue, expenses, net_profit, report_text, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(36);
+
+      if (error || !data) return null;
+      return data.map((row) => ({
+        id: String(row.id),
+        monthKey: String(row.month_key),
+        monthLabel: String(row.month_label),
+        revenue: Number(row.revenue) || 0,
+        expenses: Number(row.expenses) || 0,
+        netProfit: Number(row.net_profit) || 0,
+        reportText: String(row.report_text || ''),
+        createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+      }));
+    } catch {
+      return null;
+    }
+  },
+
+  async saveAiReport(report: AiReportRecord): Promise<boolean> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return false;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return false;
+
+    try {
+      const { error } = await supabase.from('ai_reports').upsert({
+        id: report.id,
+        user_id: userId,
+        month_key: report.monthKey,
+        month_label: report.monthLabel,
+        revenue: Number(report.revenue) || 0,
+        expenses: Number(report.expenses) || 0,
+        net_profit: Number(report.netProfit) || 0,
+        report_text: report.reportText,
+        created_at: report.createdAt || new Date().toISOString(),
+      });
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
+  async deleteAiReport(reportId: string): Promise<boolean> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return false;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return false;
+
+    try {
+      const { error } = await supabase
+        .from('ai_reports')
+        .delete()
+        .eq('id', reportId)
+        .eq('user_id', userId);
+      return !error;
+    } catch {
+      return false;
+    }
+  },
+
   async getProfile(userId: string): Promise<UserProfile | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
@@ -887,20 +1015,132 @@ export const supabaseService = {
   },
 
   // BULK SYNC
-  async syncAllToSupabase(products: Product[], transactions: Transaction[], debts: Debt[], myDebts: MyDebt[]): Promise<{ success: boolean; message: string }> {
+  async syncAllToSupabase(
+    products: Product[],
+    transactions: Transaction[],
+    debts: Debt[],
+    myDebts: MyDebt[]
+  ): Promise<{ success: boolean; message: string }> {
     const supabase = getSupabaseClient();
     if (!supabase) return { success: false, message: 'Supabase não está configurado.' };
     const userId = await getAuthenticatedUserId();
     if (!userId) return { success: false, message: 'Faça login para sincronizar dados com o Supabase.' };
 
     try {
-      for (const p of products) await this.upsertProduct(p);
-      for (const t of transactions) await this.upsertTransaction(t);
-      for (const d of debts) await this.upsertDebt(d);
-      for (const md of myDebts) await this.upsertMyDebt(md);
+      const safeNum = (v: unknown, fallback = 0) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : fallback;
+      };
+
+      if (products.length > 0) {
+        const productRows = products.map((p) => ({
+          id: p.id,
+          user_id: userId,
+          sku: p.sku || `SKU-${p.id.slice(-4)}`,
+          name: p.name,
+          category: p.category || 'Geral',
+          quantity: Math.round(safeNum(p.quantity)),
+          min_quantity: Math.round(safeNum(p.minQuantity, 5)),
+          purchase_price: Number(safeNum(p.purchasePrice).toFixed(2)),
+          sale_price: Number(safeNum(p.salePrice).toFixed(2)),
+          unit: p.unit || 'un',
+          description: p.description || null,
+          payment_method: p.paymentMethod || null,
+          updated_at: new Date().toISOString(),
+        }));
+        const { error } = await supabase.from('products').upsert(productRows, { onConflict: 'id' });
+        if (error) {
+          console.error('[SUPABASE] Erro ao sincronizar produtos:', error.message);
+          return { success: false, message: `Erro ao sincronizar produtos: ${error.message}` };
+        }
+      }
+
+      if (transactions.length > 0) {
+        const txRows = transactions.map((t) => ({
+          id: t.id,
+          user_id: userId,
+          date: t.date,
+          type: t.type === 'expense' ? 'expense' : 'income',
+          category: t.category || 'Geral',
+          description: t.description,
+          amount: Number(safeNum(t.amount).toFixed(2)),
+          payment_method: t.paymentMethod || 'Numerário',
+          product_id: t.productId || null,
+          quantity: t.quantity && Number(t.quantity) > 0 ? Math.round(Number(t.quantity)) : null,
+        }));
+        const { error } = await supabase.from('transactions').upsert(txRows, { onConflict: 'id' });
+        if (error) {
+          console.error('[SUPABASE] Erro ao sincronizar transações:', error.message);
+          return { success: false, message: `Erro ao sincronizar transações: ${error.message}` };
+        }
+      }
+
+      if (debts.length > 0) {
+        const debtRows = debts.map((d) => ({
+          id: d.id,
+          user_id: userId,
+          client_name: d.clientName,
+          phone: d.phone || null,
+          amount: Number(safeNum(d.amount).toFixed(2)),
+          description: d.description,
+          date: d.date,
+          status: d.status === 'paid' ? 'paid' : 'pending',
+          due_date: d.dueDate || null,
+        }));
+        const { error } = await supabase.from('debts').upsert(debtRows, { onConflict: 'id' });
+        if (error) {
+          console.error('[SUPABASE] Erro ao sincronizar dívidas de clientes:', error.message);
+          return { success: false, message: `Erro ao sincronizar dívidas: ${error.message}` };
+        }
+      }
+
+      if (myDebts.length > 0) {
+        const myDebtRows = myDebts.map((md) => ({
+          id: md.id,
+          user_id: userId,
+          creditor_name: md.creditorName,
+          phone: md.phone || null,
+          amount: Number(safeNum(md.amount).toFixed(2)),
+          description: md.description,
+          date: md.date,
+          status: md.status === 'paid' ? 'paid' : 'pending',
+          due_date: md.dueDate || null,
+        }));
+        const { error } = await supabase.from('my_debts').upsert(myDebtRows, { onConflict: 'id' });
+        if (error) {
+          console.error('[SUPABASE] Erro ao sincronizar contas a pagar:', error.message);
+          return { success: false, message: `Erro ao sincronizar contas a pagar: ${error.message}` };
+        }
+      }
+
       return { success: true, message: 'Todos os dados foram sincronizados com o Supabase!' };
     } catch (err: unknown) {
       return { success: false, message: `Erro durante a sincronização: ${getErrorMessage(err, String(err))}` };
+    }
+  },
+
+  async deleteOperationalData(): Promise<boolean> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return false;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return false;
+
+    try {
+      // Clear referencing/dependent rows before products to respect FK relationships cleanly
+      const { error: txErr } = await supabase.from('transactions').delete().eq('user_id', userId);
+      const { error: debtsErr } = await supabase.from('debts').delete().eq('user_id', userId);
+      const { error: myDebtsErr } = await supabase.from('my_debts').delete().eq('user_id', userId);
+      const { error: prodErr } = await supabase.from('products').delete().eq('user_id', userId);
+
+      const errors = [txErr, debtsErr, myDebtsErr, prodErr].filter(Boolean);
+      if (errors.length > 0) {
+        console.error('[SUPABASE] Erro ao limpar dados operacionais:', errors);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.error('[SUPABASE] Exceção ao limpar dados operacionais:', err);
+      return false;
     }
   },
 
@@ -918,6 +1158,8 @@ export const supabaseService = {
         supabase.from('products').delete().eq('user_id', userId),
         supabase.from('ai_messages').delete().eq('user_id', userId),
         supabase.from('chat_sessions').delete().eq('user_id', userId),
+        supabase.from('ai_long_term_memory').delete().eq('user_id', userId),
+        supabase.from('ai_reports').delete().eq('user_id', userId),
       ]);
       const hasError = results.some((r) => Boolean(r.error));
       if (hasError) {

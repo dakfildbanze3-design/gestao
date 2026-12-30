@@ -3,6 +3,7 @@
 import React from 'react';
 import { Product, Transaction, ViewTab } from '@/types/business';
 import { formatMZN, formatDate, pluralize, extractSaleMetaFromTransaction } from '@/lib/utils';
+import { WeeklyCashChart } from '@/components/WeeklyCashChart';
 import {
   TrendingUp,
   TrendingDown,
@@ -59,7 +60,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <p className="text-sm text-blue-100">{netBalance >= 0 ? 'Entrou mais do que saiu' : 'Saiu mais do que entrou'}</p>
       </section>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="flex sm:grid sm:grid-cols-3 gap-2.5 overflow-x-auto sm:overflow-visible snap-x snap-mandatory scrollbar-none -mx-2 px-2 sm:mx-0 sm:px-0 pb-0.5 sm:pb-0">
         {[
           { label: 'Entradas', value: totalIncome, tab: 'cashflow' as ViewTab, Icon: TrendingUp, color: 'text-emerald-600' },
           { label: 'Despesas', value: totalExpense, tab: 'expenses' as ViewTab, Icon: TrendingDown, color: 'text-rose-600' },
@@ -69,16 +70,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             key={tab}
             type="button"
             onClick={() => setActiveTab(tab)}
-            className="pressable text-left rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 flex flex-col gap-1"
+            className="pressable shrink-0 w-[68%] min-w-[185px] snap-start sm:w-auto sm:min-w-0 sm:shrink text-left rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 flex flex-col gap-1"
           >
             <span className="flex items-center justify-between gap-2 text-sm text-gray-600 dark:text-gray-400">
-              {label}
+              <span className="truncate">{label}</span>
               <Icon className={`w-4 h-4 shrink-0 ${color}`} />
             </span>
             <span className="text-xl font-bold tracking-[-0.02em] tabular-nums break-words">{formatMZN(value, currency)}</span>
           </button>
         ))}
       </div>
+
+      {/* Gráfico semanal simples (Entrou vs. Saiu de Segunda a Domingo) */}
+      <WeeklyCashChart
+        transactions={transactions}
+        currency={currency}
+        onNavigate={setActiveTab}
+      />
 
       {/* Stock Alert Summary & Recent Activity Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">

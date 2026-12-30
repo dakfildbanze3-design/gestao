@@ -114,28 +114,34 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     e.preventDefault();
     if (!name.trim()) return;
 
+    const safeNonNeg = (val: number, fallback = 0) => (Number.isFinite(val) && val >= 0 ? val : fallback);
+    const cleanQty = Math.round(safeNonNeg(quantity, 0));
+    const cleanMinQty = Math.round(safeNonNeg(minQuantity, 0));
+    const cleanPurchase = Number(safeNonNeg(purchasePrice, 0).toFixed(2));
+    const cleanSale = Number(safeNonNeg(salePrice, 0).toFixed(2));
+
     if (editingProduct) {
       onUpdateProduct({
         ...editingProduct,
-        sku,
-        name,
-        category,
-        quantity: Number(quantity),
-        minQuantity: Number(minQuantity),
-        purchasePrice: Number(purchasePrice),
-        salePrice: Number(salePrice),
-        unit,
+        sku: sku.trim() || editingProduct.sku,
+        name: name.trim(),
+        category: category.trim() || 'Geral',
+        quantity: cleanQty,
+        minQuantity: cleanMinQty,
+        purchasePrice: cleanPurchase,
+        salePrice: cleanSale,
+        unit: unit.trim() || 'un',
       });
     } else {
       onAddProduct({
-        sku: sku || `PROD-${Date.now().toString().slice(-4)}`,
-        name,
-        category: category || 'Geral',
-        quantity: Number(quantity),
-        minQuantity: Number(minQuantity),
-        purchasePrice: Number(purchasePrice),
-        salePrice: Number(salePrice),
-        unit,
+        sku: sku.trim() || `PROD-${Date.now().toString().slice(-4)}`,
+        name: name.trim(),
+        category: category.trim() || 'Geral',
+        quantity: cleanQty,
+        minQuantity: cleanMinQty,
+        purchasePrice: cleanPurchase,
+        salePrice: cleanSale,
+        unit: unit.trim() || 'un',
       });
     }
     setIsModalOpen(false);
