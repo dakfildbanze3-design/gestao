@@ -11,6 +11,8 @@ import {
   type StagedActionsBundle,
   type ToolMemoryUpdate,
 } from "@/lib/aiTools";
+import { parseSpreadsheetBuffer, parseSpreadsheetText } from "@/lib/spreadsheetParser";
+import type { GeneratedSpreadsheetFile } from "@/types/business";
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
@@ -33,8 +35,26 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
 const ALLOWED_TEXT_DOC_MIME_TYPES = new Set([
   "text/plain",
   "text/csv",
+  "text/tab-separated-values",
   "application/csv",
 ]);
+
+const ALLOWED_SPREADSHEET_MIME_TYPES = new Set([
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "application/vnd.oasis.opendocument.spreadsheet",
+]);
+
+function isSpreadsheetExtension(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  return (
+    lower.endsWith(".xlsx") ||
+    lower.endsWith(".xls") ||
+    lower.endsWith(".ods") ||
+    lower.endsWith(".csv") ||
+    lower.endsWith(".tsv")
+  );
+}
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_SUMMARY_LENGTH = 2500;
@@ -104,6 +124,10 @@ function getToolStatusLabel(toolName: string): string {
       return "A auditar alertas de margem, estoque e vencimentos...";
     case "update_long_term_memory":
       return "A guardar preferências do negócio...";
+    case "fetch_external_spreadsheet":
+      return "A ler e organizar a planilha externa...";
+    case "generate_spreadsheet_export":
+      return "A montar a planilha Excel para descarregar...";
     case "propose_business_actions":
       return "A estruturar ações no sistema...";
     default:
@@ -246,15 +270,41 @@ export async function POST(req: NextRequest) {
           attachmentKind = "pdf";
           attachmentMime = "application/pdf";
           attachmentBase64 = data;
-        } else if (ALLOWED_TEXT_DOC_MIME_TYPES.has(normalizedMime)) {
+        } else if (
+          ALLOWED_SPREADSHEET_MIME_TYPES.has(normalizedMime) ||
+          isSpreadsheetExtension(attachmentName)
+        ) {
           attachmentKind = "text_doc";
-          attachmentMime = normalizedMime;
+          attachmentMime = normalizedMime || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+          const lower = attachmentName.toLowerCase();
+          try {
+            const rawBuffer = Buffer.from(data, "base64");
+            const parsedSheet =
+              lower.endsWith(".csv") || lower.endsWith(".tsv") || normalizedMime.includes("csv")
+                ? parseSpreadsheetText(rawBuffer.toString("utf-8"), attachmentName)
+                : parseSpreadsheetBuffer(rawBuffer, attachmentName);
+            decodedTextDocument = parsedSheet.promptSummary;
+          } catch (sheetErr) {
+            return NextResponse.json(
+              {
+                error: "Erro ao ler planilha.",
+                text:
+                  sheetErr instanceof Error
+                    ? sheetErr.message
+                    : "Não foi possível ler esta planilha. Verifique se o ficheiro não está protegido por palavra-passe.",
+              },
+              { status: 400 }
+            );
+          }
+        } else if (ALLOWED_TEXT_DOC_MIME_TYPES.has(normalizedMime) || attachmentName.toLowerCase().endsWith(".txt")) {
+          attachmentKind = "text_doc";
+          attachmentMime = normalizedMime || "text/plain";
           decodedTextDocument = Buffer.from(data, "base64").toString("utf-8").slice(0, 30000);
         } else {
           return NextResponse.json(
             {
-              error: "Tipo de ficheiro não suportado. Use imagens, áudio, PDF, TXT ou CSV.",
-              text: "Formato de ficheiro não suportado. Utilize imagens (JPEG/PNG/WEBP), áudio, PDF, TXT ou CSV.",
+              error: "Tipo de ficheiro não suportado. Use imagens, áudio, PDF, Excel, CSV ou TXT.",
+              text: "Formato de ficheiro não suportado. Utilize imagens (JPEG/PNG/WEBP), áudio, PDF, Excel (.xlsx/.xls/.ods), CSV ou TXT.",
             },
             { status: 400 }
           );
@@ -410,9 +460,11 @@ REGRAS PARA EXECUTAR AÇÕES NO SISTEMA:
    - \`DELETE_MY_DEBT\`: { creditor_name, id }
 3. Pagamentos divididos: se o utilizador disser "pagou metade em M-Pesa e metade em numerário", preencha \`split_payments\`.
 4. Antes de registar uma venda ou edição de produto cujo nome possa ser ambíguo, use \`search_products\` primeiro para conferir o nome exato e o estoque disponível!
-5. Para faturas/recibos em imagem, áudio ou PDF com múltiplos itens, extraia TODOS os itens e envie-os juntos numa única chamada a \`propose_business_actions\` com \`requires_confirmation: true\`.
-6. Para exclusões (\`DELETE_*\`), sempre passe \`requires_confirmation: true\`.
-7. Após chamar \`propose_business_actions\`, apresente uma confirmação clara, firme e profissional do que foi preparado ou registado.
+5. Para faturas/recibos em imagem, áudio, PDF ou planilhas (Excel/CSV/Google Sheets) com múltiplos itens, extraia TODOS os itens válidos e envie-os juntos numa única chamada a \`propose_business_actions\` com \`requires_confirmation: true\`.
+6. Planilhas externas e URLs: se o utilizador enviar um link do Google Sheets ou de uma planilha externa, chame imediatamente \`fetch_external_spreadsheet\` para ler todas as colunas e linhas, mostre um resumo amigável do mapeamento encontrado (ou explique se faltar algum campo essencial) e proponha a importação em \`propose_business_actions\` para o utilizador confirmar com 1 clique. Se uma planilha Google Sheets der erro de permissão privada, oriente-o com clareza: "Partilhar -> Qualquer pessoa com o link pode ver".
+7. Criar/Exportar planilhas por pedido (texto ou voz): sempre que o utilizador pedir para fazer, gerar, criar ou exportar uma planilha (Excel/CSV) de produtos, vendas, despesas, fluxo de caixa, dívidas ou tabela personalizada, chame \`generate_spreadsheet_export\` com os parâmetros adequados para entregar o botão de download na resposta.
+8. Para exclusões (\`DELETE_*\`), sempre passe \`requires_confirmation: true\`.
+9. Após chamar \`propose_business_actions\`, apresente uma confirmação clara, firme e profissional do que foi preparado ou registado.
 
 ${memoryLines.length > 0 ? `MEMÓRIA PERMANENTE DO NEGÓCIO:\n${memoryLines.join("\n")}\n` : ""}RESUMO INICIAL DO CONTEXTO (Use as ferramentas para consultar a base completa):
 ${JSON.stringify(sanitizedContext)}`;
@@ -471,6 +523,7 @@ ${JSON.stringify(sanitizedContext)}`;
       requiresConfirmation: false,
     };
     const memoryUpdate: ToolMemoryUpdate = {};
+    const generatedSpreadsheets: GeneratedSpreadsheetFile[] = [];
 
     const extractTextFromSteps = (stepList: Array<Record<string, unknown>>): string => {
       const parts: string[] = [];
@@ -743,6 +796,7 @@ ${JSON.stringify(sanitizedContext)}`;
             supabase,
             stagedBundle,
             memoryUpdate,
+            generatedSpreadsheets,
           });
           resultSteps.push({
             type: "function_result",
@@ -777,6 +831,7 @@ ${JSON.stringify(sanitizedContext)}`;
         requiresConfirmation: stagedBundle.requiresConfirmation,
         confirmationReason: stagedBundle.confirmationReason,
         memoryUpdate: hasMemoryUpdate ? memoryUpdate : null,
+        spreadsheets: generatedSpreadsheets,
       };
     };
 

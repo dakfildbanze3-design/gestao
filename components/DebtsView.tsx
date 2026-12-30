@@ -16,12 +16,14 @@ import {
   Search,
   X,
   Sparkles,
+  Pencil,
 } from 'lucide-react';
 
 interface DebtsViewProps {
   debts: Debt[];
   currency?: string;
   onAddDebt: (debt: Omit<Debt, 'id' | 'status'>) => void;
+  onUpdateDebt?: (debt: Debt) => void | Promise<void>;
   onPayDebt: (id: string) => void;
   onDeleteDebt: (id: string) => void;
   onBackToDashboard: () => void;
@@ -33,6 +35,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   debts,
   currency,
   onAddDebt,
+  onUpdateDebt,
   onPayDebt,
   onDeleteDebt,
   onBackToDashboard,
@@ -42,6 +45,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'paid'>('pending');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
 
   // Form state
   const [clientName, setClientName] = useState('');
@@ -70,6 +74,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     .reduce((sum, d) => sum + d.amount, 0);
 
   const handleOpenModal = () => {
+    setEditingDebt(null);
     setClientName('');
     setPhone('');
     setAmount(0);
@@ -78,15 +83,39 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     setIsModalOpen(true);
   };
 
+  const handleOpenEditModal = (debt: Debt) => {
+    setEditingDebt(debt);
+    setClientName(debt.clientName);
+    setPhone(debt.phone || '');
+    setAmount(debt.amount);
+    setDescription(debt.description);
+    setDueDate(debt.dueDate ? String(debt.dueDate).slice(0, 10) : '');
+    setIsModalOpen(true);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientName.trim() || amount <= 0) return;
 
+    if (editingDebt && onUpdateDebt) {
+      onUpdateDebt({
+        ...editingDebt,
+        clientName: clientName.trim(),
+        phone: phone.trim() || undefined,
+        amount: Number(amount),
+        description: description.trim() || 'Dívida',
+        dueDate: dueDate || undefined,
+      });
+      setEditingDebt(null);
+      setIsModalOpen(false);
+      return;
+    }
+
     onAddDebt({
-      clientName,
-      phone,
+      clientName: clientName.trim(),
+      phone: phone.trim() || undefined,
       amount: Number(amount),
-      description: description || 'Dívida',
+      description: description.trim() || 'Dívida',
       date: new Date().toISOString().slice(0, 10),
       dueDate: dueDate || undefined,
     });
@@ -272,6 +301,15 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                         <span>Receber</span>
                       </button>
                     )}
+                    {onUpdateDebt && (
+                      <button
+                        onClick={() => handleOpenEditModal(debt)}
+                        className="p-2 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-md transition-colors border border-gray-200 dark:border-zinc-700"
+                        title="Editar Dívida"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       onClick={async () => {
                         if (await askConfirm(`Eliminar registro de dívida de ${debt.clientName}?`)) {
@@ -305,10 +343,13 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           <div className="bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 w-full max-w-md rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[90dvh] modal-surface-enter">
             <div className="flex items-center justify-between p-3.5 border-b border-gray-100 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-750">
               <h3 className="text-base font-black text-gray-900 dark:text-white">
-                Registar Nova Dívida
+                {editingDebt ? 'Editar Dívida do Cliente' : 'Registar Nova Dívida'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setEditingDebt(null);
+                  setIsModalOpen(false);
+                }}
                 className="p-1.5 text-gray-400 dark:text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-zinc-700 rounded-lg transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -386,7 +427,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                   type="submit"
                   className="px-5 py-2 rounded-lg text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-sm"
                 >
-                  Registar Dívida
+                  {editingDebt ? 'Guardar Alterações' : 'Registar Dívida'}
                 </button>
               </div>
             </form>

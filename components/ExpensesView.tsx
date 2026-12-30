@@ -4,12 +4,13 @@ import React, { useState } from 'react';
 import { askConfirm, notify } from '@/components/Feedback';
 import { Transaction } from '@/types/business';
 import { formatMZN, formatDate, formatTransactionDescription, getCurrencySymbol } from '@/lib/utils';
-import { Trash2, Search, ArrowLeft, Filter, Plus, X, TrendingDown, Tag, FileText, Sparkles } from 'lucide-react';
+import { Trash2, Search, ArrowLeft, Filter, Plus, X, TrendingDown, Tag, FileText, Sparkles, Pencil } from 'lucide-react';
 
 interface ExpensesViewProps {
   transactions: Transaction[];
   currency?: string;
   onAddTransaction: (t: Omit<Transaction, 'id'>) => void;
+  onUpdateTransaction?: (t: Transaction) => Promise<boolean | void> | void;
   onDeleteTransaction: (id: string) => void;
   onBackToDashboard: () => void;
   highlightedItemId?: string | null;
@@ -19,6 +20,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   transactions,
   currency,
   onAddTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
   onBackToDashboard,
   highlightedItemId,
@@ -27,6 +29,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState<number | ''>('');
@@ -59,10 +62,47 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     })
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleOpenCreateModal = () => {
+    setEditingTransaction(null);
+    setDescription('');
+    setAmount('');
+    setDate(new Date().toISOString().slice(0, 10));
+    setCategory('Compra de Estoque');
+    setPaymentMethod('Transferência Bancária');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (tx: Transaction) => {
+    setEditingTransaction(tx);
+    setDescription(tx.description || '');
+    setAmount(tx.amount);
+    setDate(String(tx.date || new Date().toISOString()).slice(0, 10));
+    setCategory(tx.category || 'Compra de Estoque');
+    setPaymentMethod(tx.paymentMethod || 'Transferência Bancária');
+    setIsModalOpen(true);
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!amount || Number(amount) <= 0) {
-      notify('Informe um valor válido.');
+    if (!amount || Number(amount) <= 0 || !description.trim()) {
+      notify('Informe uma descrição e um valor válido.');
+      return;
+    }
+
+    if (editingTransaction && onUpdateTransaction) {
+      const ok = await onUpdateTransaction({
+        ...editingTransaction,
+        date,
+        category,
+        description: description.trim(),
+        amount: Number(amount),
+        paymentMethod,
+      });
+      if (ok !== false) {
+        notify('Despesa atualizada com sucesso!');
+        setEditingTransaction(null);
+        setIsModalOpen(false);
+      }
       return;
     }
 
@@ -73,7 +113,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       date: finalDate,
       type: 'expense',
       category,
-      description,
+      description: description.trim(),
       amount: Number(amount),
       paymentMethod,
     });
@@ -122,7 +162,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             />
           </div>
           <button
-            onClick={() => setIsModalOpen(true)}
+            onClick={handleOpenCreateModal}
             className="flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 text-white px-3 py-1.5 rounded text-sm sm:text-base font-bold shadow-sm transition-colors shrink-0"
           >
             <Plus className="w-5 h-5" />
@@ -228,6 +268,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       Saída Registrada
                     </p>
                   </div>
+                  {onUpdateTransaction && (
+                    <button
+                      onClick={() => handleOpenEditModal(t)}
+                      className="p-1.5 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded border border-gray-200 dark:border-zinc-700 transition-colors"
+                      title="Editar Despesa"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
                       if (await askConfirm('Deseja eliminar este registro de despesa?')) {
@@ -260,10 +309,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           <div className="bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 w-full max-w-md rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[90dvh] modal-surface-enter">
             <div className="flex items-center justify-between p-3.5 border-b border-gray-100 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-750">
               <h3 className="text-base font-black text-gray-900 dark:text-white">
-                Registar Nova Despesa
+                {editingTransaction ? 'Editar Despesa' : 'Registar Nova Despesa'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setEditingTransaction(null);
+                  setIsModalOpen(false);
+                }}
                 className="p-1.5 text-gray-400 dark:text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-zinc-700 rounded-lg transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -362,7 +414,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   type="submit"
                   className="px-5 py-2 rounded-lg text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors shadow-sm"
                 >
-                  Confirmar Despesa
+                  {editingTransaction ? 'Guardar Alterações' : 'Confirmar Despesa'}
                 </button>
               </div>
             </form>

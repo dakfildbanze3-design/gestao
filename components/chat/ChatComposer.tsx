@@ -90,12 +90,20 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
       file.type === 'application/pdf' ||
       file.type === 'text/plain' ||
       file.type === 'text/csv' ||
+      file.type === 'text/tab-separated-values' ||
+      file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      file.type === 'application/vnd.ms-excel' ||
+      file.type === 'application/vnd.oasis.opendocument.spreadsheet' ||
       lowerName.endsWith('.pdf') ||
       lowerName.endsWith('.txt') ||
-      lowerName.endsWith('.csv');
+      lowerName.endsWith('.csv') ||
+      lowerName.endsWith('.tsv') ||
+      lowerName.endsWith('.xlsx') ||
+      lowerName.endsWith('.xls') ||
+      lowerName.endsWith('.ods');
 
     if (!isSupportedType) {
-      notify('Formato não suportado. Envie imagem, PDF, TXT ou CSV.');
+      notify('Formato não suportado. Envie imagem, PDF, Excel (.xlsx/.xls/.ods), CSV ou TXT.');
       e.target.value = '';
       return;
     }
@@ -241,7 +249,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           ref={fileInputRef}
           onChange={handleFileInputChange}
           className="hidden"
-          accept="image/*,.pdf,.txt,.csv"
+          accept="image/*,.pdf,.txt,.csv,.tsv,.xlsx,.xls,.ods"
         />
 
         {attachedFile && (
@@ -336,8 +344,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
                 disabled={isLoading}
                 onClick={handleOpenFilePicker}
                 className="w-9 h-9 rounded-full transition-colors flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:outline-none"
-                title="Anexar foto, PDF, TXT ou CSV"
-                aria-label="Anexar foto, PDF, TXT ou CSV"
+                title="Anexar foto, PDF, Excel, CSV ou TXT"
+                aria-label="Anexar foto, PDF, Excel, CSV ou TXT"
               >
                 <Plus className="w-5 h-5" />
               </button>
@@ -384,7 +392,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
       </form>
 
       <p className="hidden sm:block text-center text-[11px] text-zinc-400 dark:text-zinc-500 mt-1.5">
-        Aceita texto, voz, fotos de faturas, PDF e CSV.
+        Aceita texto, voz, fotos de faturas, PDF, Excel, CSV ou link do Google Sheets.
       </p>
     </div>
   );

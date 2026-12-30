@@ -160,7 +160,7 @@ export const supabaseService = {
     email: string,
     password: string,
     metadata?: { full_name?: string; avatar_url?: string; business_name?: string }
-  ): Promise<{ success: boolean; message: string }> {
+  ): Promise<{ success: boolean; message: string; needsEmailConfirmation?: boolean }> {
     const supabase = getSupabaseClient();
     if (!supabase) {
       return { success: false, message: 'Supabase não configurado. Por favor, configure o Supabase para utilizar autenticação real.' };
@@ -175,6 +175,7 @@ export const supabaseService = {
         email,
         password,
         options: {
+          emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/painel` : undefined,
           data: {
             full_name: metadata?.full_name || '',
             name: metadata?.full_name || '',
@@ -185,15 +186,26 @@ export const supabaseService = {
       });
       if (error) return { success: false, message: error.message };
 
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          success: false,
+          message: 'Já existe uma conta cadastrada com este e-mail. Use a aba "Entrar" ou recupere a sua palavra-passe.',
+        };
+      }
+
       if (data.user) {
-        let activeSession = data.session;
+        const activeSession = data.session ?? null;
+
         if (!activeSession) {
-          const signInRes = await supabase.auth.signInWithPassword({ email, password });
-          activeSession = signInRes.data?.session ?? null;
+          return {
+            success: true,
+            needsEmailConfirmation: true,
+            message: 'Conta criada! Enviámos um link de confirmação para o seu e-mail. Confirme a caixa de entrada e depois faça login.',
+          };
         }
 
         let resolvedAvatarUrl = initialAvatarUrl;
-        if (isDataUrl && activeSession) {
+        if (isDataUrl) {
           try {
             const response = await fetch(rawAvatar);
             const blob = await response.blob();
@@ -214,45 +226,76 @@ export const supabaseService = {
           }
         }
 
-        if (activeSession) {
-          try {
-            await supabase.from('profiles').upsert({
-              id: data.user.id,
-              full_name: metadata?.full_name || '',
-              business_name: businessName || 'Meu Negócio',
-              avatar_url: resolvedAvatarUrl,
-              email,
-              updated_at: new Date().toISOString(),
-            });
-          } catch (profileErr) {
-            console.log('Profiles table upsert error:', profileErr);
-          }
+        try {
+          await supabase.from('profiles').upsert({
+            id: data.user.id,
+            full_name: metadata?.full_name || '',
+            business_name: businessName || 'Meu Negócio',
+            avatar_url: resolvedAvatarUrl,
+            email,
+            updated_at: new Date().toISOString(),
+          });
+        } catch (profileErr) {
+          console.warn('Profiles table upsert error:', profileErr);
+        }
 
-          if (businessName) {
-            try {
-              const { error: settingsErr } = await supabase.from('settings').upsert(
-                {
-                  user_id: data.user.id,
-                  store_name: businessName,
-                  currency: 'MT (Meticais)',
-                  tax_rate: 0,
-                  updated_at: new Date().toISOString(),
-                },
-                { onConflict: 'user_id' }
-              );
-              if (settingsErr) {
-                console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr.message);
-              }
-            } catch (settingsErr) {
-              console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
+        if (businessName) {
+          try {
+            const { error: settingsErr } = await supabase.from('settings').upsert(
+              {
+                user_id: data.user.id,
+                store_name: businessName,
+                currency: 'MT (Meticais)',
+                tax_rate: 0,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'user_id' }
+            );
+            if (settingsErr) {
+              console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr.message);
             }
+          } catch (settingsErr) {
+            console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
           }
         }
       }
 
-      return { success: true, message: 'Conta criada e perfil registrado no banco com sucesso!' };
+      return { success: true, message: 'Conta criada e configurada com sucesso!' };
     } catch (err: unknown) {
       return { success: false, message: getErrorMessage(err, 'Erro ao criar conta.') };
+    }
+  },
+
+  async sendPasswordResetEmail(email: string): Promise<{ success: boolean; message: string }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return { success: false, message: 'Supabase não configurado.' };
+    }
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/entrar?recovery=1` : undefined,
+      });
+      if (error) return { success: false, message: error.message };
+      return {
+        success: true,
+        message: 'Se existir uma conta com este e-mail, enviámos um link para redefinir a sua palavra-passe.',
+      };
+    } catch (err: unknown) {
+      return { success: false, message: getErrorMessage(err, 'Erro ao enviar e-mail de recuperação.') };
+    }
+  },
+
+  async updateUserPassword(newPassword: string): Promise<{ success: boolean; message: string }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return { success: false, message: 'Supabase não configurado.' };
+    }
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) return { success: false, message: error.message };
+      return { success: true, message: 'Palavra-passe atualizada com sucesso! Já pode continuar no sistema.' };
+    } catch (err: unknown) {
+      return { success: false, message: getErrorMessage(err, 'Erro ao atualizar palavra-passe.') };
     }
   },
 
@@ -955,6 +998,76 @@ export const supabaseService = {
       return data as UserProfile;
     } catch {
       return null;
+    }
+  },
+
+  async updateUserProfile(input: {
+    fullName: string;
+    businessName?: string;
+    avatarDataUrl?: string;
+  }): Promise<{ success: boolean; avatarUrl?: string; message: string }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return { success: false, message: 'Supabase não configurado.' };
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return { success: false, message: 'Faça login para atualizar o perfil.' };
+
+    try {
+      const trimmedName = input.fullName.trim();
+      const trimmedBiz = input.businessName?.trim();
+      let resolvedAvatarUrl: string | undefined = undefined;
+
+      if (input.avatarDataUrl && input.avatarDataUrl.startsWith('data:image/')) {
+        const response = await fetch(input.avatarDataUrl);
+        const blob = await response.blob();
+        const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+        const filePath = `${userId}/avatar-${Date.now()}.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from('avatars')
+          .upload(filePath, blob, { upsert: true, contentType: blob.type || 'image/jpeg' });
+        if (uploadError) {
+          return { success: false, message: `Erro ao enviar foto: ${uploadError.message}` };
+        }
+        const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+        if (publicData?.publicUrl) {
+          resolvedAvatarUrl = publicData.publicUrl;
+        }
+      }
+
+      const authData: Record<string, unknown> = {
+        full_name: trimmedName,
+        name: trimmedName,
+      };
+      if (trimmedBiz) authData.business_name = trimmedBiz;
+      if (resolvedAvatarUrl) authData.avatar_url = resolvedAvatarUrl;
+
+      const { data: updatedUserRes, error: authErr } = await supabase.auth.updateUser({ data: authData });
+      if (authErr) {
+        return { success: false, message: authErr.message };
+      }
+      if (updatedUserRes.user) {
+        currentUserCache = updatedUserRes.user;
+      }
+
+      const profileUpdate: Record<string, unknown> = {
+        id: userId,
+        full_name: trimmedName,
+        updated_at: new Date().toISOString(),
+      };
+      if (trimmedBiz) profileUpdate.business_name = trimmedBiz;
+      if (resolvedAvatarUrl) profileUpdate.avatar_url = resolvedAvatarUrl;
+
+      const { error: profErr } = await supabase.from('profiles').upsert(profileUpdate, { onConflict: 'id' });
+      if (profErr) {
+        return { success: false, message: profErr.message };
+      }
+
+      return {
+        success: true,
+        avatarUrl: resolvedAvatarUrl,
+        message: 'Perfil atualizado com sucesso!',
+      };
+    } catch (err: unknown) {
+      return { success: false, message: getErrorMessage(err, 'Erro ao atualizar perfil.') };
     }
   },
 

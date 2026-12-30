@@ -12,12 +12,47 @@ import {
   DollarSign,
   TrendingDown,
   BarChart3,
+  FileSpreadsheet,
+  Download,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { ChatMessage, ChatSession } from '@/lib/memoryService';
-import { ActionUndoPayload, StagedAIAction, ViewTab } from '@/types/business';
+import { ActionUndoPayload, GeneratedSpreadsheetFile, StagedAIAction, ViewTab } from '@/types/business';
 import { FormattedResponseText } from './FormattedResponseText';
 import { ActionPreviewCard } from './ActionPreviewCard';
 import { getOneWordStatus } from './chatUtils';
+
+function escapeChatCsvCell(val: unknown): string {
+  const raw = String(val ?? '');
+  const trimmed = raw.trimStart();
+  const isNumeric = /^-?\d+(?:\.\d+)?$/.test(trimmed);
+  const safe = !isNumeric && /^[=+\-@\t\r]/.test(trimmed) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadGeneratedXlsx(sheet: GeneratedSpreadsheetFile) {
+  const wb = XLSX.utils.book_new();
+  const aoa = [sheet.headers, ...sheet.rows];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, (sheet.sheetName || 'Planilha').slice(0, 31));
+  const outName = sheet.fileName.endsWith('.xlsx') ? sheet.fileName : `${sheet.fileName}.xlsx`;
+  XLSX.writeFile(wb, outName);
+}
+
+function downloadGeneratedCsv(sheet: GeneratedSpreadsheetFile) {
+  const headerLine = sheet.headers.map(escapeChatCsvCell).join(';');
+  const rowLines = sheet.rows.map((r) => r.map(escapeChatCsvCell).join(';'));
+  const csv = '\uFEFF' + [headerLine, ...rowLines].join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = sheet.fileName.replace(/\.xlsx$/i, '') + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 interface ChatMessageListProps {
   messages: ChatMessage[];
@@ -101,7 +136,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
               Como posso ajudar o seu negócio?
             </h2>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md">
-              Registe vendas, despesas e dívidas ou peça análises sobre o seu estoque usando texto, voz, foto ou PDF.
+              Registe vendas, importe ou crie planilhas Excel/Google Sheets e peça análises por texto, voz, foto ou PDF.
             </p>
           </div>
 
@@ -228,6 +263,48 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
                       onConfirm={(selected) => onConfirmActions(msg.id, selected)}
                       onCancel={() => onCancelActions(msg.id)}
                     />
+                  )}
+
+                  {msg.generatedSpreadsheets && msg.generatedSpreadsheets.length > 0 && (
+                    <div className="flex flex-col gap-2 mt-1">
+                      {msg.generatedSpreadsheets.map((sheet) => (
+                        <div
+                          key={sheet.id}
+                          className="p-3 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                              <FileSpreadsheet className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                                {sheet.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums">
+                                {sheet.fileName} · {sheet.summary || `${sheet.rows.length} linhas`}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => downloadGeneratedXlsx(sheet)}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Excel (.xlsx)</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => downloadGeneratedCsv(sheet)}
+                              className="px-2.5 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 hover:bg-emerald-50 dark:hover:bg-zinc-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold transition-colors"
+                            >
+                              CSV
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   )}
 
                   {msg.disambiguationCandidates && msg.disambiguationCandidates.length > 0 && onPickCandidate && (

@@ -1,4 +1,9 @@
-import type { ActionUndoPayload, ItemExecutionStatus, StagedAIAction } from '@/types/business';
+import type {
+  ActionUndoPayload,
+  GeneratedSpreadsheetFile,
+  ItemExecutionStatus,
+  StagedAIAction,
+} from '@/types/business';
 
 export interface ChatMessage {
   id: string;
@@ -14,6 +19,7 @@ export interface ChatMessage {
   disambiguationCandidates?: Array<{ label: string; action: StagedAIAction }>;
   undoPayload?: ActionUndoPayload;
   undoStatus?: 'available' | 'reverting' | 'reverted';
+  generatedSpreadsheets?: GeneratedSpreadsheetFile[];
 }
 
 export interface ChatSession {

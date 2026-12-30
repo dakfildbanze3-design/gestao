@@ -13,6 +13,7 @@ import {
   MyDebt,
   ViewTab,
   StagedAIAction,
+  GeneratedSpreadsheetFile,
 } from '@/types/business';
 import { mergeUndoPayloads, ActionBatchProgress, ActionResult } from '@/lib/actionExecutor';
 import { supabaseService } from '@/lib/supabaseService';
@@ -72,6 +73,7 @@ interface ChatApiPayload {
     userName?: string;
     businessName?: string;
   } | null;
+  spreadsheets?: GeneratedSpreadsheetFile[];
   error?: string;
 }
 
@@ -923,6 +925,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
         minute: '2-digit',
       });
 
+      const generatedSpreadsheets =
+        Array.isArray(payload.spreadsheets) && payload.spreadsheets.length > 0
+          ? payload.spreadsheets
+          : undefined;
+
       const aiMsg: ChatMessage = {
         id: generateId('ai'),
         role: 'ai',
@@ -934,6 +941,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         disambiguationCandidates,
         undoPayload,
         undoStatus: undoPayload ? 'available' : undefined,
+        generatedSpreadsheets,
       };
 
       if (supabaseService.isReady() && responseText) {

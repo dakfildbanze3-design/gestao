@@ -88,3 +88,12 @@ export interface AiReportRecord {
   createdAt: string;
 }
 
+export interface GeneratedSpreadsheetFile {
+  id: string;
+  title: string;
+  fileName: string;
+  sheetName: string;
+  headers: string[];
+  rows: Array<Array<string | number>>;
+  summary?: string;
+}

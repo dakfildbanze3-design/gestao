@@ -29,6 +29,19 @@ export const metadata: Metadata = {
   title: 'Gestão de Negócio',
   description: 'Sistema de controle de estoque, fluxo de caixa e relatórios financeiros com alertas de reposição.',
   manifest: '/manifest.json',
+  openGraph: {
+    title: 'Gestão de Negócio',
+    description: 'Sistema de controle de estoque, fluxo de caixa e relatórios financeiros com alertas de reposição.',
+    type: 'website',
+    locale: 'pt_MZ',
+    images: [{ url: '/logo.png', width: 512, height: 512, alt: 'Gestão de Negócio' }],
+  },
+  twitter: {
+    card: 'summary',
+    title: 'Gestão de Negócio',
+    description: 'Sistema de controle de estoque, fluxo de caixa e relatórios financeiros com alertas de reposição.',
+    images: ['/logo.png'],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',

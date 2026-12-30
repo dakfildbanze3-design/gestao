@@ -8,16 +8,12 @@ import {
   useReducedMotion,
 } from 'motion/react';
 import {
-  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
-  CheckCircle2,
   Globe,
-  Menu,
   Package,
   PieChart,
-  Sparkles,
   TrendingUp,
   Wallet,
   X,
@@ -42,8 +38,7 @@ interface OnboardingScreenProps {
   onSkip: () => void;
 }
 
-type PreviewTab = 'resumo' | 'estoque' | 'caixa';
-type CapabilityIndex = '001' | '002' | '003' | '004';
+type CapabilityIndex = '001' | '002' | '003' | '004' | '005';
 
 const CURRENCIES = [
   { value: 'MT (Meticais)', symbol: 'MT', label: 'MT' },
@@ -53,46 +48,41 @@ const CURRENCIES = [
   { value: '€ (Euro)', symbol: '€', label: 'EUR' },
 ] as const;
 
-const PREVIEW_TABS: { id: PreviewTab; label: string }[] = [
-  { id: 'resumo', label: 'Resumo' },
-  { id: 'estoque', label: 'Estoque' },
-  { id: 'caixa', label: 'Caixa' },
-];
-
 const CAPABILITIES: {
   code: CapabilityIndex;
   title: string;
   desc: string;
-  tab: PreviewTab;
   metricLabel: string;
 }[] = [
   {
     code: '001',
     title: 'Estoque',
     desc: 'Entradas, saídas e alertas automáticos antes de faltar produto na prateleira.',
-    tab: 'estoque',
     metricLabel: 'Reposição controlada',
   },
   {
     code: '002',
     title: 'Caixa',
     desc: 'Registo diário por Dinheiro, M-Pesa, POS ou transferência em um só lugar.',
-    tab: 'caixa',
     metricLabel: 'Fluxo conciliado',
   },
   {
     code: '003',
     title: 'Dívidas',
     desc: 'Acompanhe contas de clientes a receber e compromissos com fornecedores.',
-    tab: 'resumo',
     metricLabel: 'Cobrança organizada',
   },
   {
     code: '004',
     title: 'Agir',
     desc: 'Lance vendas, despesas ou consultas do mês por texto simples com o assistente.',
-    tab: 'resumo',
     metricLabel: 'Decisão imediata',
+  },
+  {
+    code: '005',
+    title: 'Planilhas Externas',
+    desc: 'Conecte ficheiros Excel, CSV, ODS ou links do Google Sheets e deixe a IA mapear cada coluna automaticamente.',
+    metricLabel: 'Importação assistida',
   },
 ];
 
@@ -109,8 +99,8 @@ const PRINCIPLES = [
   },
   {
     icon: ArrowUpRight,
-    title: 'Ritmo acima de planilhas',
-    body: 'Comece com a sua conta e configure a loja em segundos — do primeiro produto cadastrado ao fechamento mensal.',
+    title: 'Comece sem digitar do zero',
+    body: 'Importe as suas planilhas antigas de Excel, CSV ou Google Sheets em segundos — a IA organiza produtos, preços e dívidas por si.',
   },
 ] as const;
 
@@ -148,6 +138,17 @@ const GUIDES = [
       'Acompanhe em paralelo as suas contas a pagar a fornecedores para evitar descasamento de caixa.',
     ],
   },
+  {
+    title: 'Como ligar qualquer planilha ou pedir à IA para criar planilhas por você (texto ou voz)',
+    category: 'Integração IA',
+    readTime: '3 min',
+    summary: 'Importe Excel, CSV ou Google Sheets com 1 clique ou peça diretamente ao assistente para gerar planilhas prontas do seu negócio.',
+    steps: [
+      'Para importar: em Configurações -> Conectar Planilha Externa (ou no Chat IA), envie .xlsx/.xls/.ods/.csv, cole uma tabela ou cole o link público do Google Sheets ("Qualquer pessoa com o link pode ver").',
+      'Para a IA criar por você: fale no microfone ou escreva no Chat algo como "Cria uma planilha Excel dos meus produtos com margem" ou "Faz uma planilha de vendas deste mês".',
+      'Confira o resumo preparado pela IA para atualizar estoque/caixa ou descarregar o ficheiro Excel (.xlsx) e CSV pronto na hora.',
+    ],
+  },
 ] as const;
 
 const PANEL_SAMPLE = {
@@ -174,7 +175,6 @@ const PANEL_SAMPLE = {
 };
 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const;
-const WEEK_DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 function normalizeCurrencyValue(raw?: string): string {
   if (!raw) return CURRENCIES[0].value;
@@ -207,7 +207,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onComplete,
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [previewTab, setPreviewTab] = useState<PreviewTab>('resumo');
   const [activeCapability, setActiveCapability] = useState<CapabilityIndex>('001');
   const [activeGuideIndex, setActiveGuideIndex] = useState<number | null>(null);
 
@@ -222,7 +221,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   );
 
   const netProfit = PANEL_SAMPLE.sales - PANEL_SAMPLE.expenses;
-  const maxWeeklySale = Math.max(...PANEL_SAMPLE.weeklySales, 1);
 
   const enterAnim = (delay: number) =>
     prefersReducedMotion
@@ -331,387 +329,73 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               </p>
             </motion.div>
 
-            {/* DUPLA VISÃO PC + CELULAR FIXA E SEM ANIMAÇÕES (BORDAS DE 3PX COM O CELULAR CRUZANDO AS LINHAS DO PC) */}
+            {/* DUPLA VISÃO PC + CELULAR COM PRINTS REAIS E BORDAS DE 3PX (SEM ANIMAÇÕES) */}
             <div
               id="previa"
-              className="relative w-full max-w-5xl mt-6 mb-4 md:mb-12 md:pr-6 lg:pr-10"
+              className="relative w-full max-w-5xl mt-6 mb-4 md:mb-14 md:pr-8 lg:pr-12"
             >
-              {/* Mockup Principal: Visão Fixa de PC mesmo no Celular (Borda 3px) */}
-              <div className="w-full bg-white dark:bg-[#0F131C] border-[3px] border-[#000000] dark:border-white rounded-[14px] sm:rounded-[18px] shadow-[0_32px_90px_-36px_rgba(15,23,42,0.22)] dark:shadow-[0_40px_100px_-36px_rgba(0,0,0,0.85)] overflow-hidden pb-6 md:pb-0">
-                {/* Barra Superior Fixa estilo Janela de PC */}
-                <div className="px-2.5 sm:px-6 py-2 sm:py-3 border-b border-[#DBE0EC] dark:border-white/[0.1] bg-[#F6F8FB] dark:bg-[#141925] flex items-center justify-between gap-2 sm:gap-3">
+              {/* Mockup Principal: Print Real de PC Fixo mesmo no Celular (Borda 3px, sem linhas internas) */}
+              <div className="w-full bg-white dark:bg-[#0F131C] border-[3px] border-[#000000] dark:border-white rounded-[12px] sm:rounded-[18px] shadow-[0_32px_90px_-36px_rgba(15,23,42,0.22)] dark:shadow-[0_40px_100px_-36px_rgba(0,0,0,0.85)] overflow-hidden">
+                {/* Barra Superior Fixa estilo Janela de PC sem linha divisória */}
+                <div className="px-2.5 sm:px-5 py-1.5 sm:py-2.5 bg-white dark:bg-[#141925] flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
                     <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" aria-hidden="true">
                       <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-black/25 dark:bg-white/25" />
                       <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-black/25 dark:bg-white/25" />
                       <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-black/25 dark:bg-white/25" />
                     </div>
-                    <span className="text-[10px] sm:text-sm font-bold truncate text-black dark:text-white">
+                    <span className="text-[10px] sm:text-xs font-bold truncate text-black dark:text-white">
                       {PANEL_SAMPLE.storeName}
                     </span>
-                    <span className="text-[#6C6C6C] dark:text-zinc-600 hidden sm:inline" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="font-mono text-xs text-[#6C6C6C] dark:text-zinc-400 hidden sm:inline whitespace-nowrap">
-                      {PANEL_SAMPLE.segmentLabel}
-                    </span>
                   </div>
 
-                  <div
-                    role="tablist"
-                    aria-label="Alternar prévia do painel"
-                    className="inline-flex items-center gap-0.5 sm:gap-1 p-0.5 sm:p-1 rounded-[7px] sm:rounded-[8px] border border-[#DBE0EC] dark:border-white/[0.1] bg-white dark:bg-[#0B0E14] shrink-0"
-                  >
-                    {PREVIEW_TABS.map((tab) => {
-                      const active = previewTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          role="tab"
-                          aria-selected={active}
-                          type="button"
-                          onClick={() => setPreviewTab(tab.id)}
-                          className={`px-1.5 sm:px-3.5 py-0.5 sm:py-1.5 rounded-[5px] sm:rounded-[6px] font-mono text-[9px] sm:text-xs font-semibold whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'bg-[#CFE8FF] text-black'
-                              : 'text-[#6C6C6C] dark:text-zinc-400 hover:text-black dark:hover:text-white'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <span className="font-mono text-[9px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 whitespace-nowrap shrink-0">
+                    Visão no Computador
+                  </span>
                 </div>
 
-                {/* Layout Horizontal Fixo de 2 Colunas (Tela de PC fixa tanto no Celular quanto no Desktop) */}
-                <div className="grid grid-cols-[0.37fr_0.63fr] divide-x divide-[#DBE0EC] dark:divide-white/[0.08]">
-                  {/* Coluna Esquerda: Assistente do Negócio */}
-                  <div className="p-2.5 sm:p-6 flex flex-col justify-between gap-2.5 sm:gap-5 min-w-0">
-                    <div className="flex flex-col gap-2 sm:gap-4">
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1 sm:gap-2 text-[9px] sm:text-xs font-mono font-semibold text-black dark:text-white min-w-0">
-                          <Sparkles className="w-2.5 h-2.5 sm:w-4 sm:h-4 shrink-0" />
-                          <span className="truncate">Assistente</span>
-                        </div>
-                        <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 hidden sm:inline">
-                          Computador
-                        </span>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5 sm:gap-3">
-                        <div className="self-end max-w-[95%] sm:max-w-[90%] px-2 sm:px-3 py-1 sm:py-2 rounded-[6px] sm:rounded-[8px] bg-[#CFE8FF] dark:bg-[#CFE8FF]/20 text-[8.5px] sm:text-[13px] leading-snug font-medium text-black dark:text-zinc-100">
-                          {PANEL_SAMPLE.aiPrompt}
-                        </div>
-
-                        <div className="p-2 sm:p-3.5 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex flex-col gap-1 sm:gap-1.5 border border-[#DBE0EC]/70 dark:border-white/[0.06]">
-                          <div className="flex items-center gap-1 font-mono text-[8px] sm:text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 shrink-0" />
-                            <span className="truncate">{PANEL_SAMPLE.aiTag}</span>
-                          </div>
-                          <p className="font-serif text-[8.5px] sm:text-sm leading-snug sm:leading-relaxed text-black/80 dark:text-zinc-300 line-clamp-3 sm:line-clamp-none">
-                            {PANEL_SAMPLE.aiReply}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleStartOnboarding}
-                      className="w-full px-2 sm:px-3.5 py-1.5 sm:py-2.5 rounded-[6px] sm:rounded-[8px] bg-[#CFE8FF] hover:bg-[#BBE0FF] text-[8.5px] sm:text-xs font-mono font-bold flex items-center justify-between gap-1 sm:gap-2 text-black text-left"
-                    >
-                      <span className="truncate">Abrir painel</span>
-                      <ArrowRight className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 shrink-0" />
-                    </button>
-                  </div>
-
-                  {/* Coluna Direita: Painel de Métricas e Gráfico */}
-                  <div className="p-2.5 sm:p-6 md:pr-52 lg:pr-56 min-h-[180px] sm:min-h-[330px] flex flex-col justify-between gap-2.5 sm:gap-5 min-w-0">
-                    {previewTab === 'resumo' && (
-                      <div className="flex flex-col gap-2 sm:gap-5">
-                        <div className="grid grid-cols-3 gap-1 sm:gap-3 border-b border-[#DBE0EC] dark:border-white/[0.08] pb-2 sm:pb-4">
-                          <div className="p-1.5 sm:p-3 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex flex-col gap-0.5 sm:gap-1 min-w-0">
-                            <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 truncate">
-                              Vendas
-                            </span>
-                            <span className="text-[9.5px] sm:text-lg font-medium font-mono tabular-nums tracking-tight truncate text-black dark:text-white">
-                              {formatPreviewMoney(PANEL_SAMPLE.sales, currencyMeta.symbol)}
-                            </span>
-                          </div>
-                          <div className="p-1.5 sm:p-3 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex flex-col gap-0.5 sm:gap-1 min-w-0">
-                            <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 truncate">
-                              Despesas
-                            </span>
-                            <span className="text-[9.5px] sm:text-lg font-medium font-mono tabular-nums tracking-tight truncate text-[#6C6C6C] dark:text-zinc-300">
-                              {formatPreviewMoney(PANEL_SAMPLE.expenses, currencyMeta.symbol)}
-                            </span>
-                          </div>
-                          <div className="p-1.5 sm:p-3 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex flex-col gap-0.5 sm:gap-1 min-w-0">
-                            <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 truncate">
-                              Lucro
-                            </span>
-                            <span className="text-[9.5px] sm:text-lg font-medium font-mono tabular-nums tracking-tight truncate text-emerald-700 dark:text-emerald-400">
-                              {formatPreviewMoney(netProfit, currencyMeta.symbol)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="p-2 sm:p-4 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex flex-col gap-1.5 sm:gap-3">
-                          <div className="flex items-center justify-between gap-2 text-[8.5px] sm:text-xs">
-                            <span className="font-semibold text-black dark:text-zinc-200 truncate">
-                              Movimento da semana
-                            </span>
-                            <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 whitespace-nowrap hidden sm:inline">
-                              A receber: {formatPreviewMoney(PANEL_SAMPLE.receivable, currencyMeta.symbol)}
-                            </span>
-                          </div>
-                          <div className="h-12 sm:h-28 flex items-end gap-1 sm:gap-2.5 pt-1 sm:pt-2">
-                            {PANEL_SAMPLE.weeklySales.map((val, idx) => {
-                              const heightPct = Math.max(18, Math.round((val / maxWeeklySale) * 100));
-                              const isPeak = val === maxWeeklySale;
-                              return (
-                                <div key={WEEK_DAYS[idx]} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
-                                  <div className="w-full flex-1 flex items-end">
-                                    <div
-                                      style={{ height: `${heightPct}%` }}
-                                      className={`w-full rounded-t-[2px] sm:rounded-t-[4px] ${
-                                        isPeak
-                                          ? 'bg-emerald-500 dark:bg-emerald-400'
-                                          : 'bg-[#6CB8FF] dark:bg-[#CFE8FF]/50'
-                                      }`}
-                                    />
-                                  </div>
-                                  <span className="font-mono text-[7.5px] sm:text-[10px] text-[#6C6C6C] dark:text-zinc-400">
-                                    {WEEK_DAYS[idx]}
-                                  </span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {previewTab === 'estoque' && (
-                      <div className="flex flex-col gap-1.5 sm:gap-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[9px] sm:text-xs font-semibold text-black dark:text-zinc-200 truncate">
-                            Destaques do estoque
-                          </span>
-                          <span className="font-mono text-[8px] sm:text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1 whitespace-nowrap">
-                            <AlertTriangle className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 shrink-0" />
-                            <span>1 alerta</span>
-                          </span>
-                        </div>
-                        <div className="flex flex-col gap-1 sm:gap-2">
-                          {PANEL_SAMPLE.items.map((item) => {
-                            const isLow = item.qty <= item.min;
-                            return (
-                              <div
-                                key={item.name}
-                                className="p-1.5 sm:p-3 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex items-center justify-between gap-2 text-[9px] sm:text-xs"
-                              >
-                                <div className="flex flex-col min-w-0">
-                                  <span className="font-medium truncate text-black dark:text-white">
-                                    {item.name}
-                                  </span>
-                                  <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400 hidden sm:inline">
-                                    Mínimo configurado: {item.min} un
-                                  </span>
-                                </div>
-                                <span
-                                  className={`font-mono font-medium tabular-nums whitespace-nowrap ${
-                                    isLow
-                                      ? 'text-amber-700 dark:text-amber-400'
-                                      : 'text-black dark:text-zinc-200'
-                                  }`}
-                                >
-                                  {item.qty} un {isLow ? '· Repor' : '· OK'}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {previewTab === 'caixa' && (
-                      <div className="flex flex-col gap-1.5 sm:gap-3">
-                        <span className="text-[9px] sm:text-xs font-semibold text-black dark:text-zinc-200">
-                          Últimas movimentações
-                        </span>
-                        <div className="flex flex-col gap-1 sm:gap-2">
-                          {PANEL_SAMPLE.entries.map((ent, idx) => (
-                            <div
-                              key={idx}
-                              className="p-1.5 sm:p-3 rounded-[6px] sm:rounded-[8px] bg-[#F8FAFC] dark:bg-[#0B0E14] flex items-center justify-between gap-2 text-[9px] sm:text-xs"
-                            >
-                              <div className="flex flex-col min-w-0">
-                                <span className="font-medium truncate text-black dark:text-white">
-                                  {ent.label}
-                                </span>
-                                <span className="font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400">
-                                  {ent.method}
-                                </span>
-                              </div>
-                              <span
-                                className={`font-mono font-medium tabular-nums whitespace-nowrap ${
-                                  ent.type === 'income'
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-[#6C6C6C] dark:text-zinc-300'
-                                }`}
-                              >
-                                {ent.type === 'income' ? '+' : '-'}
-                                {formatPreviewMoney(ent.amount, currencyMeta.symbol)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="pt-1.5 sm:pt-3 border-t border-[#DBE0EC] dark:border-white/[0.08] flex items-center justify-between gap-2 font-mono text-[8px] sm:text-[11px] text-[#6C6C6C] dark:text-zinc-400">
-                      <span className="truncate">{PANEL_SAMPLE.desc}</span>
-                      <span className="text-black dark:text-white whitespace-nowrap shrink-0 hidden sm:inline">
-                        Pronto para uso
-                      </span>
-                    </div>
-                  </div>
+                {/* Print Real da Tela de PC (Proporção 1332x635 fixa em qualquer tela) */}
+                <div className="w-full bg-white">
+                  <Image
+                    src="/assets/aistudio/Captura_de_Tela__40__7b627681.png"
+                    alt="Prévia do painel Gestão de Negócio no computador"
+                    width={1332}
+                    height={635}
+                    priority
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto block select-none"
+                  />
                 </div>
               </div>
 
-              {/* Mockup Secundário Sobreposto: Visão de Celular (Borda 3px cruzando as linhas do mockup de PC) */}
+              {/* Mockup Secundário Sobreposto: Print Real de Celular (Borda 3px cruzando as bordas do PC, sem linhas internas) */}
               <div
-                aria-label="Prévia na visão de celular"
-                className="relative z-20 -mt-9 ml-auto mr-1.5 w-[58%] max-w-[235px] md:mt-0 md:ml-0 md:mr-0 md:w-[232px] lg:w-[248px] md:max-w-none md:absolute md:right-0 lg:right-0 md:-bottom-7 bg-white dark:bg-[#0B0E14] border-[3px] border-[#000000] dark:border-white rounded-[22px] sm:rounded-[26px] shadow-[0_24px_60px_-14px_rgba(15,23,42,0.38)] dark:shadow-[0_28px_70px_-14px_rgba(0,0,0,0.9)] overflow-hidden"
+                aria-label="Prévia real na visão de celular"
+                className="relative z-20 -mt-10 ml-auto mr-2 w-[48%] max-w-[196px] md:mt-0 md:ml-0 md:mr-0 md:w-[210px] lg:w-[228px] md:max-w-none md:absolute md:right-0 md:-bottom-8 bg-white dark:bg-[#0B0E14] border-[3px] border-[#000000] dark:border-white rounded-[20px] sm:rounded-[26px] shadow-[0_24px_60px_-14px_rgba(15,23,42,0.38)] dark:shadow-[0_28px_70px_-14px_rgba(0,0,0,0.9)] overflow-hidden"
               >
-                {/* Barra superior do telemóvel */}
-                <div className="pt-1.5 sm:pt-2 pb-1 px-3 sm:px-4 flex items-center justify-between text-[9px] sm:text-[10px] font-mono text-black/60 dark:text-zinc-400">
+                {/* Barra superior estilo smartphone sem linha divisória */}
+                <div className="pt-1.5 sm:pt-2 pb-1 px-2.5 sm:px-3.5 flex items-center justify-between text-[8px] sm:text-[9px] font-mono text-black/65 dark:text-zinc-400 bg-white dark:bg-[#0B0E14]">
                   <span className="tabular-nums">09:41</span>
-                  <span aria-hidden="true" className="w-12 sm:w-14 h-1 sm:h-1.5 rounded-full bg-black/85 dark:bg-white/80" />
-                  <span className="text-[8px] sm:text-[9px] font-bold">4G</span>
+                  <span aria-hidden="true" className="w-10 sm:w-12 h-1 rounded-full bg-black/85 dark:bg-white/80" />
+                  <span className="font-bold">4G</span>
                 </div>
 
-                {/* Topo do app móvel igual ao real (Logo à esquerda, Avatar + Menu à direita) */}
-                <div className="px-2.5 sm:px-3 py-1 sm:py-1.5 border-b border-gray-100 dark:border-zinc-800 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <img
-                      src="/logo.png"
-                      alt="Gestão"
-                      referrerPolicy="no-referrer"
-                      className="w-3.5 h-3.5 sm:w-4 sm:h-4 rounded object-contain"
-                    />
-                    <span className="text-[11px] sm:text-xs font-bold text-black dark:text-white tracking-tight">
-                      Gestão
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 sm:gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 text-white text-[8px] sm:text-[9px] font-bold flex items-center justify-center"
-                    >
-                      GN
-                    </span>
-                    <Menu className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-black dark:text-white" />
-                  </div>
+                {/* Print Real da Tela de Celular (Proporção 475x636) */}
+                <div className="w-full bg-white">
+                  <Image
+                    src="/assets/aistudio/Captura_de_Tela__39__61bd8b6a.png"
+                    alt="Prévia do painel Gestão de Negócio no celular"
+                    width={475}
+                    height={636}
+                    priority
+                    referrerPolicy="no-referrer"
+                    className="w-full h-auto block select-none"
+                  />
                 </div>
 
-                {/* Conteúdo estático sincronizado com a aba ativa */}
-                <div className="p-2.5 sm:p-3 flex flex-col gap-2 sm:gap-2.5 bg-gray-50/70 dark:bg-zinc-950/60">
-                  {/* Cartão Saldo em caixa */}
-                  <div className="rounded-lg sm:rounded-xl bg-blue-700 text-white p-2.5 sm:p-3 flex flex-col gap-0.5">
-                    <span className="text-[9px] sm:text-[10px] text-blue-100">Saldo em caixa</span>
-                    <span className="text-sm sm:text-lg font-bold tracking-tight tabular-nums">
-                      {formatPreviewMoney(netProfit, currencyMeta.symbol)}
-                    </span>
-                    <span className="text-[9px] sm:text-[10px] text-blue-100">Entrou mais do que saiu</span>
-                  </div>
-
-                  {previewTab === 'resumo' && (
-                    <>
-                      {/* Carrossel horizontal simulado no telemóvel */}
-                      <div className="flex gap-1.5 sm:gap-2 overflow-hidden">
-                        <div className="w-[66%] shrink-0 rounded-lg border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 sm:p-2 flex flex-col gap-0.5">
-                          <span className="text-[9px] sm:text-[10px] text-gray-500 dark:text-gray-400">Entradas</span>
-                          <span className="text-[11px] sm:text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {formatPreviewMoney(PANEL_SAMPLE.sales, currencyMeta.symbol)}
-                          </span>
-                        </div>
-                        <div className="w-[50%] shrink-0 rounded-lg border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1.5 sm:p-2 flex flex-col gap-0.5 opacity-80">
-                          <span className="text-[9px] sm:text-[10px] text-gray-500 dark:text-gray-400">Despesas</span>
-                          <span className="text-[11px] sm:text-xs font-bold tabular-nums text-rose-600 dark:text-rose-400 truncate">
-                            {formatPreviewMoney(PANEL_SAMPLE.expenses, currencyMeta.symbol)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Mini barras da semana no celular */}
-                      <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2 sm:p-2.5 flex flex-col gap-1 sm:gap-1.5">
-                        <div className="flex items-center justify-between text-[9px] sm:text-[10px]">
-                          <span className="font-semibold text-gray-800 dark:text-gray-200">Semana</span>
-                          <span className="text-emerald-700 dark:text-emerald-400 font-medium">Entrou · Saiu</span>
-                        </div>
-                        <div className="h-8 sm:h-10 flex items-end gap-1 sm:gap-1.5">
-                          {PANEL_SAMPLE.weeklySales.map((val, idx) => {
-                            const h = Math.max(22, Math.round((val / maxWeeklySale) * 100));
-                            const expH = Math.max(15, Math.round(h * 0.42));
-                            return (
-                              <div key={WEEK_DAYS[idx]} className="flex-1 h-full flex items-end justify-center gap-0.5">
-                                <span style={{ height: `${h}%` }} className="w-1 sm:w-1.5 rounded-t-[2px] bg-emerald-500" />
-                                <span style={{ height: `${expH}%` }} className="w-1 sm:w-1.5 rounded-t-[2px] bg-rose-500" />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </>
-                  )}
-
-                  {previewTab === 'estoque' && (
-                    <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2 sm:p-2.5 flex flex-col gap-1.5">
-                      <span className="text-[9px] sm:text-[10px] font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        Stock a acabar
-                      </span>
-                      {PANEL_SAMPLE.items.slice(0, 2).map((item) => (
-                        <div key={item.name} className="flex items-center justify-between text-[9px] sm:text-[10px] gap-2">
-                          <span className="truncate text-gray-800 dark:text-gray-200 font-medium">{item.name}</span>
-                          <span className="tabular-nums font-bold text-gray-600 dark:text-gray-400 shrink-0">
-                            {item.qty} un
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {previewTab === 'caixa' && (
-                    <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-2 sm:p-2.5 flex flex-col gap-1.5">
-                      <span className="text-[9px] sm:text-[10px] font-semibold text-gray-800 dark:text-gray-200">
-                        Últimas entradas
-                      </span>
-                      {PANEL_SAMPLE.entries.slice(0, 2).map((ent, idx) => (
-                        <div key={idx} className="flex items-center justify-between text-[9px] sm:text-[10px] gap-2">
-                          <span className="truncate text-gray-700 dark:text-gray-300">{ent.label}</span>
-                          <span
-                            className={`tabular-nums font-bold shrink-0 ${
-                              ent.type === 'income'
-                                ? 'text-emerald-700 dark:text-emerald-400'
-                                : 'text-rose-600 dark:text-rose-400'
-                            }`}
-                          >
-                            {ent.type === 'income' ? '+' : '-'}
-                            {formatPreviewMoney(ent.amount, currencyMeta.symbol)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Indicador inferior estilo smartphone */}
+                {/* Indicador inferior estilo smartphone sem linha divisória */}
                 <div className="py-1 sm:py-1.5 flex justify-center bg-white dark:bg-[#0B0E14]">
-                  <span aria-hidden="true" className="w-12 sm:w-16 h-1 rounded-full bg-black/20 dark:bg-white/25" />
+                  <span aria-hidden="true" className="w-10 sm:w-14 h-1 rounded-full bg-black/25 dark:bg-white/25" />
                 </div>
               </div>
             </div>
@@ -725,13 +409,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 Do balcão ao fecho do mês, no computador e no celular.
               </p>
               <p className="font-serif text-sm sm:text-base leading-relaxed text-black/75 dark:text-zinc-300 max-w-2xl">
-                Visualize vendas diárias, estoque mínimo, entradas por M-Pesa e contas a receber com precisão — sem planilhas manuais nem cálculos no papel.
+                Visualize vendas diárias, estoque mínimo, entradas por M-Pesa e contas a receber com precisão — ou conecte qualquer planilha Excel, CSV e Google Sheets para a IA organizar por si.
               </p>
             </motion.div>
           </div>
 
-          {/* EDGE-TO-EDGE SOFT YELLOW BAND WITH EDITORIAL COMMERCE DRAWINGS (NO BORDER LINES) */}
-          <div className="relative z-10 w-full py-10 sm:py-14 px-4 sm:px-8 bg-[linear-gradient(180deg,rgba(255,255,255,0)_0%,#FEF9DC_20%,#FEF4C3_55%,#FEF9DC_84%,#FFFFFF_100%)] dark:bg-[linear-gradient(180deg,rgba(11,14,20,0)_0%,#1D1B10_25%,#262211_55%,#1D1B10_82%,#0B0E14_100%)]">
+          {/* EDGE-TO-EDGE SOFT YELLOW BAND BLENDING INTO APP BLUE-MINT GRADIENT */}
+          <div className="relative z-10 w-full py-10 sm:py-14 px-4 sm:px-8 bg-[linear-gradient(180deg,rgba(255,255,255,0)_0%,#FEF9DC_18%,#FEF4C3_56%,#ECF4FF_88%,#E3F0FF_100%)] dark:bg-[linear-gradient(180deg,rgba(11,14,20,0)_0%,#1D1B10_20%,#262211_56%,#132036_88%,#0F1D33_100%)]">
             <div className="w-full grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
               {/* Drawing 1: Prateleira & Estoque */}
               <div className="rounded-[12px] bg-white/70 dark:bg-white/[0.04] p-5 sm:p-6 flex flex-col justify-between gap-5">
@@ -816,9 +500,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           </div>
         </section>
 
-        {/* SECTION 2: NUMBERED CAPABILITIES (001 - 004, NO DIVIDER LINES) */}
-        <section id="plataforma" className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-24">
-          <h2
+        {/* SECTION 2: APP-MATCHED SKY BLUE TO EMERALD-MINT GRADIENT & CAPABILITIES */}
+        <section
+          id="plataforma"
+          className="w-full bg-[linear-gradient(180deg,#E3F0FF_0%,#EDF7FE_34%,#EAFAF3_68%,#FFFFFF_100%)] dark:bg-[linear-gradient(180deg,#0F1D33_0%,#101A2C_38%,#0D1D1A_72%,#0B0E14_100%)]"
+        >
+          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-24">
+            <h2
             className="text-3xl sm:text-4xl lg:text-[2.75rem] font-medium tracking-[-0.03em] leading-[1.05] text-center max-w-2xl mx-auto mb-12 sm:mb-16 text-black dark:text-white"
             style={{ textWrap: 'balance' }}
           >
@@ -908,6 +596,23 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       </span>
                     </div>
                   )}
+
+                  {selectedCapability.code === '005' && (
+                    <div className="flex flex-col gap-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-[#6C6C6C] dark:text-zinc-400">Excel · CSV · Google Sheets</span>
+                        <span className="font-mono font-medium text-emerald-700 dark:text-emerald-400">IA Mapeada</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-black dark:text-zinc-200 font-medium">Coluna &ldquo;Mercadoria&rdquo; → Produto</span>
+                        <span className="font-mono tabular-nums text-[#6C6C6C] dark:text-zinc-400">42 linhas</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-black dark:text-zinc-200 font-medium">Coluna &ldquo;PVP&rdquo; → Preço de venda</span>
+                        <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">Pronto</span>
+                      </div>
+                    </div>
+                  )}
                 </motion.div>
               </AnimatePresence>
 
@@ -927,7 +632,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                       type="button"
                       onClick={() => {
                         setActiveCapability(cap.code);
-                        setPreviewTab(cap.tab);
                       }}
                       className={`w-full py-5 px-4 rounded-[8px] text-left flex flex-col gap-2 transition-colors ${
                         isActive
@@ -962,6 +666,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 </button>
               </div>
             </div>
+          </div>
           </div>
         </section>
 
@@ -1083,13 +788,13 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             <h2 className="text-2xl sm:text-3xl font-medium tracking-[-0.03em] text-center text-black dark:text-white">
               Guias práticos de gestão
             </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 border-y border-[#DBE0EC] dark:border-white/[0.1] divide-y md:divide-y-0 md:divide-x divide-[#DBE0EC] dark:divide-white/[0.1]">
+            <div className="grid grid-cols-1 md:grid-cols-2 border-y border-[#DBE0EC] dark:border-white/[0.1] gap-px bg-[#DBE0EC] dark:bg-white/[0.1]">
               {GUIDES.map((guide, index) => (
                 <button
                   key={guide.title}
                   type="button"
                   onClick={() => setActiveGuideIndex(index)}
-                  className="py-6 md:px-6 first:md:pl-0 last:md:pr-0 flex flex-col justify-between gap-4 text-left group hover:bg-[#F6F8FB]/70 dark:hover:bg-white/[0.03] transition-colors rounded-[8px]"
+                  className="p-6 flex flex-col justify-between gap-4 text-left group bg-white dark:bg-[#0B0E14] hover:bg-[#F6F8FB] dark:hover:bg-[#111520] transition-colors"
                 >
                   <h3 className="text-base sm:text-lg font-medium tracking-[-0.01em] leading-snug text-black dark:text-white group-hover:underline underline-offset-4">
                     {guide.title}

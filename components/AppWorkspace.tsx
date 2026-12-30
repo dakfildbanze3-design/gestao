@@ -72,6 +72,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [isRecoveryFlow, setIsRecoveryFlow] = useState(false);
   const [initialStorePrefs, setInitialStorePrefs] = useState({
     storeName: '',
     currency: 'MT (Meticais)',
@@ -86,8 +87,17 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
         currency: localStorage.getItem('business_currency') || 'MT (Meticais)',
         taxRate: Number(localStorage.getItem('business_tax_rate') || '0') || 0,
       });
+      if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
+        navigator.serviceWorker.register('/sw.js').catch(() => null);
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (searchParams?.get('recovery') === '1') {
+      setIsRecoveryFlow(true);
+    }
+  }, [searchParams]);
 
   const isReloadingRef = useRef<boolean>(false);
   const lastLoadedUserIdRef = useRef<string | null>(null);
@@ -265,7 +275,12 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
         if (!mounted) return;
         const newUser = session?.user || null;
 
-        if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        if (event === 'PASSWORD_RECOVERY') {
+          if (newUser) setUser(newUser);
+          setIsRecoveryFlow(true);
+          setAuthLoading(false);
+          router.replace(`${ROUTES.login}?recovery=1`);
+        } else if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
           if (newUser) {
             setUser(newUser);
             if (lastLoadedUserIdRef.current !== newUser.id) {
@@ -278,6 +293,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
           }
         } else if (event === 'SIGNED_OUT') {
           setUser(null);
+          setIsRecoveryFlow(false);
           setProducts([]);
           setTransactions([]);
           setDebts([]);
@@ -295,7 +311,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
         }
       };
     }
-  }, []);
+  }, [router]);
 
   const isProtectedRoute = routeInfo?.type === 'workspace' || routeInfo?.type === 'plans';
   useEffect(() => {
@@ -430,6 +446,17 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     return true;
   };
 
+  const handleUpdateTransaction = async (updatedTx: Transaction): Promise<boolean> => {
+    if (!ensureAuthenticated()) return false;
+    const saved = await supabaseService.upsertTransaction(updatedTx);
+    if (!saved) {
+      notify('Erro ao atualizar registro na nuvem.');
+      return false;
+    }
+    setTransactions((prev) => prev.map((t) => (t.id === updatedTx.id ? updatedTx : t)));
+    return true;
+  };
+
   const handleDeleteTransaction = async (id: string) => {
     if (!ensureAuthenticated()) return;
     const deleted = await supabaseService.deleteTransaction(id);
@@ -453,6 +480,16 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       return;
     }
     setDebts((prev) => [debtWithId, ...prev]);
+  };
+
+  const handleUpdateDebt = async (updatedDebt: Debt) => {
+    if (!ensureAuthenticated()) return;
+    const saved = await supabaseService.upsertDebt(updatedDebt);
+    if (!saved) {
+      notify('Erro ao atualizar dívida na nuvem.');
+      return;
+    }
+    setDebts((prev) => prev.map((d) => (d.id === updatedDebt.id ? updatedDebt : d)));
   };
 
   const handlePayDebt = async (id: string) => {
@@ -512,6 +549,16 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setMyDebts((prev) => [debtWithId, ...prev]);
   };
 
+  const handleUpdateMyDebt = async (updatedDebt: MyDebt) => {
+    if (!ensureAuthenticated()) return;
+    const saved = await supabaseService.upsertMyDebt(updatedDebt);
+    if (!saved) {
+      notify('Erro ao atualizar conta a pagar na nuvem.');
+      return;
+    }
+    setMyDebts((prev) => prev.map((d) => (d.id === updatedDebt.id ? updatedDebt : d)));
+  };
+
   const handlePayMyDebt = async (id: string) => {
     if (!ensureAuthenticated()) return;
     const debt = myDebts.find((d) => d.id === id);
@@ -565,6 +612,16 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setTransactions([]);
     setDebts([]);
     setMyDebts([]);
+    if (typeof window !== 'undefined') {
+      const keysToClear: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('gestao_ai_') || k === 'business_linked_sheet_url' || k === 'business_last_backup_time')) {
+          keysToClear.push(k);
+        }
+      }
+      keysToClear.forEach((k) => localStorage.removeItem(k));
+    }
     return true;
   };
 
@@ -837,10 +894,13 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
             >
               {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <div className="w-full max-w-md flex flex-col items-center gap-3">
+            <div className="w-full max-w-5xl flex flex-col items-center gap-3">
               <AuthView
                 initialMode={routeInfo.mode}
+                isRecoveryFlow={isRecoveryFlow}
+                onRecoveryComplete={() => setIsRecoveryFlow(false)}
                 onLoginSuccess={handleLoginSuccess}
+                onBackHome={() => router.push(ROUTES.home)}
                 onModeChange={(nextMode) =>
                   router.push(nextMode === 'register' ? ROUTES.register : ROUTES.login)
                 }
@@ -979,6 +1039,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       currency={initialStorePrefs.currency}
                       taxRate={initialStorePrefs.taxRate}
                       onAddTransaction={handleAddTransaction}
+                      onUpdateTransaction={handleUpdateTransaction}
                       onDeleteTransaction={handleDeleteTransaction}
                       onAdjustStock={handleAdjustStock}
                       onBackToDashboard={() => navigateToTab('dashboard')}
@@ -992,6 +1053,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       transactions={transactions}
                       currency={initialStorePrefs.currency}
                       onAddTransaction={handleAddTransaction}
+                      onUpdateTransaction={handleUpdateTransaction}
                       onDeleteTransaction={handleDeleteTransaction}
                       onBackToDashboard={() => navigateToTab('dashboard')}
                       highlightedItemId={highlightedItemId}
@@ -1003,6 +1065,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       debts={debts}
                       currency={initialStorePrefs.currency}
                       onAddDebt={handleAddDebt}
+                      onUpdateDebt={handleUpdateDebt}
                       onPayDebt={handlePayDebt}
                       onDeleteDebt={handleDeleteDebt}
                       onBackToDashboard={() => navigateToTab('dashboard')}
@@ -1016,6 +1079,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       myDebts={myDebts}
                       currency={initialStorePrefs.currency}
                       onAddMyDebt={handleAddMyDebt}
+                      onUpdateMyDebt={handleUpdateMyDebt}
                       onPayMyDebt={handlePayMyDebt}
                       onDeleteMyDebt={handleDeleteMyDebt}
                       onBackToDashboard={() => navigateToTab('dashboard')}
@@ -1026,6 +1090,11 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
 
                   {currentTab === 'settings' && (
                     <SettingsView
+                      user={user}
+                      onUserProfileUpdated={async () => {
+                        const refreshed = await supabaseService.getCurrentUser();
+                        if (refreshed) setUser(refreshed);
+                      }}
                       products={products}
                       transactions={transactions}
                       debts={debts}
@@ -1037,6 +1106,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                       onBackToDashboard={() => navigateToTab('dashboard')}
                       setActiveTab={navigateToTab}
                       onResetData={handleResetData}
+                      onImportSpreadsheetActions={handleExecuteAIActionBatch}
                       onRestoreData={(restoredData) => {
                         if (restoredData.products) setProducts(restoredData.products);
                         if (restoredData.transactions) setTransactions(restoredData.transactions);

@@ -20,6 +20,7 @@ import {
   CreditCard,
   Tag,
   CheckCircle2,
+  Pencil,
 } from 'lucide-react';
 
 interface CashFlowViewProps {
@@ -28,6 +29,7 @@ interface CashFlowViewProps {
   currency?: string;
   taxRate?: number;
   onAddTransaction: (transaction: Omit<Transaction, 'id'>) => Promise<boolean | void> | void;
+  onUpdateTransaction?: (transaction: Transaction) => Promise<boolean | void> | void;
   onDeleteTransaction: (id: string) => void | Promise<void>;
   onAdjustStock?: (id: string, delta: number, isSale?: boolean, customPaymentMethod?: string) => Promise<boolean | void> | void;
   defaultType?: 'income' | 'expense';
@@ -42,6 +44,7 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
   currency,
   taxRate = 0,
   onAddTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
   onAdjustStock,
   onBackToDashboard,
@@ -51,8 +54,9 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
-  // Register Modal State
+  // Register / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [category, setCategory] = useState('Venda de Produtos');
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState(0);
@@ -83,6 +87,7 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
   };
 
   const handleOpenModal = () => {
+    setEditingTransaction(null);
     setCategory('Venda de Produtos');
     setIncludeTax(false);
     const firstProd = products.find((p) => p.quantity > 0) || products[0];
@@ -101,6 +106,21 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
     }
     setPaymentMethod('M-Pesa');
     setDate(new Date().toISOString().slice(0, 10));
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (tx: Transaction) => {
+    setEditingTransaction(tx);
+    setCategory(tx.category || 'Venda de Produtos');
+    setDescription(tx.description || '');
+    setAmount(tx.amount);
+    setPaymentMethod(tx.paymentMethod || 'M-Pesa');
+    setDate(String(tx.date || new Date().toISOString()).slice(0, 10));
+    setSelectedProductId(tx.productId || '');
+    const matchedProd = products.find((p) => p.id === tx.productId);
+    setProductInput(matchedProd?.name || '');
+    setQuantitySold(tx.quantity || 1);
+    setIncludeTax(false);
     setIsModalOpen(true);
   };
 
@@ -139,6 +159,27 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
     e.preventDefault();
     if (amount <= 0 || !description.trim()) {
       notify('Informe uma descrição e valor válidos.');
+      return;
+    }
+
+    if (editingTransaction && onUpdateTransaction) {
+      const updatedTx: Transaction = {
+        ...editingTransaction,
+        category: category || 'Venda',
+        description: description.trim(),
+        amount: Number(amount),
+        paymentMethod,
+        date,
+      };
+      const ok = await onUpdateTransaction(updatedTx);
+      if (ok !== false) {
+        if (selectedSaleForDetail?.id === updatedTx.id) {
+          setSelectedSaleForDetail(updatedTx);
+        }
+        setEditingTransaction(null);
+        setIsModalOpen(false);
+        notify('Venda atualizada com sucesso!');
+      }
       return;
     }
 
@@ -345,6 +386,18 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
                       Entrada Confirmada
                     </p>
                   </div>
+                  {onUpdateTransaction && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleOpenEditModal(t);
+                      }}
+                      className="p-1.5 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded border border-gray-200 dark:border-zinc-700 transition-colors"
+                      title="Editar Venda"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     onClick={async (e) => {
                       e.stopPropagation();
@@ -416,6 +469,18 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
+                {onUpdateTransaction && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenEditModal(selectedSaleForDetail)}
+                    className="p-1.5 bg-gray-100 dark:bg-zinc-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-gray-200 dark:border-zinc-700 rounded-lg text-xs font-bold transition-colors flex items-center gap-1"
+                    title="Editar Registro"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Editar</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={async () => {
@@ -587,16 +652,19 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
         );
       })()}
 
-      {/* Register Sale Modal */}
+      {/* Register / Edit Sale Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 modal-backdrop-enter">
           <div className="bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 w-full max-w-md rounded-xl shadow-2xl flex flex-col overflow-hidden max-h-[90dvh] modal-surface-enter">
             <div className="flex items-center justify-between p-3.5 border-b border-gray-100 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-750">
               <h3 className="text-base font-black text-gray-900 dark:text-white">
-                Registar Nova Venda
+                {editingTransaction ? 'Editar Venda' : 'Registar Nova Venda'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setEditingTransaction(null);
+                  setIsModalOpen(false);
+                }}
                 className="p-1.5 text-gray-400 dark:text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-zinc-700 rounded-lg transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -604,47 +672,65 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
             </div>
 
             <form onSubmit={handleSubmit} className="p-4 flex flex-col gap-3 overflow-y-auto">
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Produto (Escreva ou Escolha)</label>
-                <input
-                  type="text"
-                  list="cashflow-products-list"
-                  value={productInput}
-                  placeholder="Escreva o nome do produto..."
-                  onChange={(e) => {
-                    const typed = e.target.value;
-                    setProductInput(typed);
-                    const found = products.find((p) => p.name.toLowerCase().trim() === typed.toLowerCase().trim());
-                    if (found) {
-                      handleProductChange(found.id);
-                    } else {
-                      setSelectedProductId('');
-                      setDescription(typed ? `Venda de ${typed}` : '');
-                    }
-                  }}
-                  className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
-                />
-                <datalist id="cashflow-products-list">
-                  {products.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name} ({p.quantity} {p.unit} em estoque • {formatMZN(p.salePrice, currency)})
-                    </option>
-                  ))}
-                </datalist>
-              </div>
+              {!editingTransaction && (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Produto (Escreva ou Escolha)</label>
+                    <input
+                      type="text"
+                      list="cashflow-products-list"
+                      value={productInput}
+                      placeholder="Escreva o nome do produto..."
+                      onChange={(e) => {
+                        const typed = e.target.value;
+                        setProductInput(typed);
+                        const found = products.find((p) => p.name.toLowerCase().trim() === typed.toLowerCase().trim());
+                        if (found) {
+                          handleProductChange(found.id);
+                        } else {
+                          setSelectedProductId('');
+                          setDescription(typed ? `Venda de ${typed}` : '');
+                        }
+                      }}
+                      className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
+                    />
+                    <datalist id="cashflow-products-list">
+                      {products.map((p) => (
+                        <option key={p.id} value={p.name}>
+                          {p.name} ({p.quantity} {p.unit} em estoque • {formatMZN(p.salePrice, currency)})
+                        </option>
+                      ))}
+                    </datalist>
+                  </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Quantidade Vendida</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={quantitySold}
-                    onChange={(e) => handleQuantityChange(Number(e.target.value))}
-                    required
-                    className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
-                  />
-                </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Quantidade Vendida</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={quantitySold}
+                        onChange={(e) => handleQuantityChange(Number(e.target.value))}
+                        required
+                        className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Forma de Pagamento (Escreva)</label>
+                      <input
+                        type="text"
+                        list="cashflow-payment-list"
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        placeholder="Ex: M-Pesa, Dinheiro"
+                        required
+                        className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+              {editingTransaction && (
                 <div className="flex flex-col gap-1">
                   <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Forma de Pagamento (Escreva)</label>
                   <input
@@ -656,16 +742,16 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
                     required
                     className="bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-900 dark:text-white text-sm font-semibold p-2 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
                   />
-                  <datalist id="cashflow-payment-list">
-                    <option value="M-Pesa" />
-                    <option value="e-Mola" />
-                    <option value="mKesh" />
-                    <option value="Dinheiro Físico" />
-                    <option value="POS / Cartão" />
-                    <option value="Transferência Bancária" />
-                  </datalist>
                 </div>
-              </div>
+              )}
+              <datalist id="cashflow-payment-list">
+                <option value="M-Pesa" />
+                <option value="e-Mola" />
+                <option value="mKesh" />
+                <option value="Dinheiro Físico" />
+                <option value="POS / Cartão" />
+                <option value="Transferência Bancária" />
+              </datalist>
 
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Descrição / Nota</label>
@@ -748,7 +834,7 @@ export const CashFlowView: React.FC<CashFlowViewProps> = ({
                   type="submit"
                   className="px-5 py-2 rounded-lg text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white transition-colors shadow-sm"
                 >
-                  Confirmar Venda
+                  {editingTransaction ? 'Guardar Alterações' : 'Confirmar Venda'}
                 </button>
               </div>
             </form>

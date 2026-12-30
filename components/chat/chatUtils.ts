@@ -34,7 +34,17 @@ export function fileToDataUri(
       reader.onload = () => {
         const result = reader.result as string;
         const [header, data] = result.split(',');
-        const mimeType = header.match(/:(.*?);/)?.[1] || file.type || 'image/jpeg';
+        let mimeType = header.match(/:(.*?);/)?.[1] || file.type || '';
+        const lower = file.name.toLowerCase();
+        if (!mimeType || mimeType === 'application/octet-stream') {
+          if (lower.endsWith('.xlsx')) mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+          else if (lower.endsWith('.xls')) mimeType = 'application/vnd.ms-excel';
+          else if (lower.endsWith('.ods')) mimeType = 'application/vnd.oasis.opendocument.spreadsheet';
+          else if (lower.endsWith('.csv')) mimeType = 'text/csv';
+          else if (lower.endsWith('.tsv')) mimeType = 'text/tab-separated-values';
+          else if (lower.endsWith('.txt')) mimeType = 'text/plain';
+          else mimeType = 'application/octet-stream';
+        }
         resolve({ mimeType, data, previewUrl: result });
       };
       reader.onerror = (error) => reject(error);

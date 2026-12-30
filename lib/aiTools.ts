@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { StagedAIAction } from "@/types/business";
+import type { GeneratedSpreadsheetFile, StagedAIAction } from "@/types/business";
+import { fetchAndParseExternalSpreadsheet } from "@/lib/spreadsheetParser";
 
 export const DESTRUCTIVE_ACTIONS = new Set([
   "DELETE_PRODUCT",
@@ -147,6 +148,68 @@ export function getAiFunctionTools() {
     },
     {
       type: "function" as const,
+      name: "fetch_external_spreadsheet",
+      description:
+        "Descarrega e lê uma planilha externa a partir de um link web (Google Sheets público, CSV direto ou ficheiro Excel online .xlsx/.xls). Use sempre que o utilizador enviar ou colar um URL de planilha.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: {
+            type: "string",
+            description: "Link completo (https://...) da planilha Google Sheets, Excel ou CSV.",
+          },
+        },
+        required: ["url"],
+      },
+    },
+    {
+      type: "function" as const,
+      name: "generate_spreadsheet_export",
+      description:
+        "Cria e prepara uma planilha Excel (.xlsx / .csv) pronta para o utilizador descarregar com 1 clique. Use sempre que o utilizador pedir (por texto ou voz) para criar, gerar, montar ou exportar uma planilha de produtos, vendas, despesas, fluxo de caixa, dívidas ou tabela personalizada.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Título legível da planilha (ex: 'Planilha de Estoque e Margem').",
+          },
+          file_name: {
+            type: "string",
+            description: "Nome base do ficheiro sem extensão (ex: 'estoque_produtos').",
+          },
+          source: {
+            type: "string",
+            description:
+              "Origem dos dados: 'products' (produtos/estoque), 'sales' (vendas/entradas), 'expenses' (despesas), 'cashflow' (entradas+saídas), 'client_debts' (dívidas a receber), 'my_debts' (contas a pagar), ou 'custom' (tabela personalizada criada com custom_headers e custom_rows).",
+          },
+          start_date: {
+            type: "string",
+            description: "Data inicial opcional (YYYY-MM-DD) para filtrar vendas/despesas/caixa.",
+          },
+          end_date: {
+            type: "string",
+            description: "Data final opcional (YYYY-MM-DD) para filtrar vendas/despesas/caixa.",
+          },
+          custom_headers: {
+            type: "array",
+            items: { type: "string" },
+            description: "Usado quando source = 'custom'. Lista dos nomes das colunas.",
+          },
+          custom_rows: {
+            type: "array",
+            items: {
+              type: "array",
+              items: { type: "string" },
+            },
+            description: "Usado quando source = 'custom'. Linhas da tabela (array de linhas).",
+          },
+        },
+        required: ["title", "source"],
+      },
+    },
+    {
+      type: "function" as const,
       name: "update_long_term_memory",
       description:
         "Guarda preferências do utilizador, factos importantes sobre o negócio ou metas financeiras descobertos na conversa para lembrar em sessões futuras.",
@@ -278,8 +341,9 @@ export async function executeServerToolCall(params: {
   supabase: SupabaseClient;
   stagedBundle: StagedActionsBundle;
   memoryUpdate: ToolMemoryUpdate;
+  generatedSpreadsheets?: GeneratedSpreadsheetFile[];
 }): Promise<Record<string, unknown>> {
-  const { name, args, userId, supabase, stagedBundle, memoryUpdate } = params;
+  const { name, args, userId, supabase, stagedBundle, memoryUpdate, generatedSpreadsheets } = params;
 
   switch (name) {
     case "search_products": {
@@ -562,6 +626,200 @@ export async function executeServerToolCall(params: {
         overdueMyDebts,
         totalPendingToReceive: Number(pendingDebts.reduce((s, d) => s + Number(d.amount || 0), 0).toFixed(2)),
         totalPendingToPay: Number(pendingMyDebts.reduce((s, d) => s + Number(d.amount || 0), 0).toFixed(2)),
+      };
+    }
+
+    case "fetch_external_spreadsheet": {
+      const url = typeof args.url === "string" ? args.url.trim() : "";
+      if (!url) {
+        return { error: "Informe o link completo da planilha externa." };
+      }
+      try {
+        const parsed = await fetchAndParseExternalSpreadsheet(url);
+        return {
+          success: true,
+          sourceName: parsed.sourceName,
+          totalRows: parsed.totalRows,
+          sheets: parsed.sheets.map((s) => ({
+            name: s.name,
+            headers: s.headers,
+            totalRows: s.totalRows,
+            truncated: s.truncated,
+            rows: s.rows.slice(0, 80),
+          })),
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : "Não foi possível ler a planilha externa.",
+        };
+      }
+    }
+
+    case "generate_spreadsheet_export": {
+      const source = typeof args.source === "string" ? args.source.trim().toLowerCase() : "products";
+      const title =
+        typeof args.title === "string" && args.title.trim()
+          ? args.title.trim().slice(0, 100)
+          : "Planilha de Gestão";
+      const rawFileName =
+        typeof args.file_name === "string" && args.file_name.trim()
+          ? args.file_name.trim()
+          : title;
+      const safeFileSlug =
+        rawFileName
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9_-]+/g, "_")
+          .replace(/^_+|_+$/g, "")
+          .slice(0, 60) || "planilha_negocio";
+      const fileName = `${safeFileSlug}.xlsx`;
+
+      const startDate = typeof args.start_date === "string" ? args.start_date.slice(0, 10) : "";
+      const endDate = typeof args.end_date === "string" ? args.end_date.slice(0, 10) : "";
+
+      let sheetName = "Dados";
+      let headers: string[] = [];
+      let rows: Array<Array<string | number>> = [];
+
+      if (source === "products") {
+        sheetName = "Produtos";
+        headers = [
+          "SKU",
+          "Produto",
+          "Categoria",
+          "Estoque Atual",
+          "Estoque Mínimo",
+          "Unidade",
+          "Preço de Custo",
+          "Preço de Venda",
+          "Lucro Unitário",
+          "Valor Total (Venda)",
+        ];
+        const { data, error } = await supabase
+          .from("products")
+          .select("sku, name, category, quantity, min_quantity, unit, purchase_price, sale_price")
+          .eq("user_id", userId)
+          .order("name", { ascending: true })
+          .limit(500);
+        if (error) return { success: false, error: error.message };
+        rows = (data || []).map((p) => {
+          const qty = Number(p.quantity) || 0;
+          const buy = Number(p.purchase_price) || 0;
+          const sell = Number(p.sale_price) || 0;
+          return [
+            String(p.sku || ""),
+            String(p.name || ""),
+            String(p.category || "Geral"),
+            qty,
+            Number(p.min_quantity) || 0,
+            String(p.unit || "un"),
+            Number(buy.toFixed(2)),
+            Number(sell.toFixed(2)),
+            Number((sell - buy).toFixed(2)),
+            Number((qty * sell).toFixed(2)),
+          ];
+        });
+      } else if (source === "sales" || source === "expenses" || source === "cashflow") {
+        sheetName = source === "sales" ? "Vendas" : source === "expenses" ? "Despesas" : "Fluxo de Caixa";
+        headers = ["Data", "Tipo", "Categoria", "Descrição", "Quantidade", "Pagamento", "Valor"];
+        let q = supabase
+          .from("transactions")
+          .select("date, type, category, description, quantity, payment_method, amount")
+          .eq("user_id", userId)
+          .order("date", { ascending: false })
+          .limit(500);
+        if (source === "sales") q = q.eq("type", "income");
+        if (source === "expenses") q = q.eq("type", "expense");
+        if (startDate) q = q.gte("date", startDate);
+        if (endDate) q = q.lte("date", endDate);
+        const { data, error } = await q;
+        if (error) return { success: false, error: error.message };
+        rows = (data || []).map((t) => [
+          String(t.date || "").slice(0, 10),
+          t.type === "income" ? "Entrada" : "Despesa",
+          String(t.category || "Geral"),
+          String(t.description || ""),
+          t.quantity !== null && t.quantity !== undefined ? Number(t.quantity) : "",
+          String(t.payment_method || "Numerário"),
+          Number((Number(t.amount) || 0).toFixed(2)),
+        ]);
+      } else if (source === "client_debts") {
+        sheetName = "Dívidas a Receber";
+        headers = ["Cliente", "Telefone", "Descrição", "Valor", "Estado", "Data", "Vencimento"];
+        const { data, error } = await supabase
+          .from("debts")
+          .select("client_name, phone, description, amount, status, date, due_date")
+          .eq("user_id", userId)
+          .order("date", { ascending: false })
+          .limit(500);
+        if (error) return { success: false, error: error.message };
+        rows = (data || []).map((d) => [
+          String(d.client_name || ""),
+          String(d.phone || ""),
+          String(d.description || ""),
+          Number((Number(d.amount) || 0).toFixed(2)),
+          d.status === "paid" ? "Pago" : "Pendente",
+          String(d.date || "").slice(0, 10),
+          String(d.due_date || "").slice(0, 10),
+        ]);
+      } else if (source === "my_debts") {
+        sheetName = "Contas a Pagar";
+        headers = ["Fornecedor", "Telefone", "Descrição", "Valor", "Estado", "Data", "Vencimento"];
+        const { data, error } = await supabase
+          .from("my_debts")
+          .select("creditor_name, phone, description, amount, status, date, due_date")
+          .eq("user_id", userId)
+          .order("date", { ascending: false })
+          .limit(500);
+        if (error) return { success: false, error: error.message };
+        rows = (data || []).map((d) => [
+          String(d.creditor_name || ""),
+          String(d.phone || ""),
+          String(d.description || ""),
+          Number((Number(d.amount) || 0).toFixed(2)),
+          d.status === "paid" ? "Pago" : "Pendente",
+          String(d.date || "").slice(0, 10),
+          String(d.due_date || "").slice(0, 10),
+        ]);
+      } else {
+        sheetName = "Personalizada";
+        headers = Array.isArray(args.custom_headers)
+          ? args.custom_headers.map((h) => String(h).slice(0, 60)).slice(0, 20)
+          : ["Item", "Descrição", "Valor"];
+        const rawCustomRows = Array.isArray(args.custom_rows) ? args.custom_rows : [];
+        rows = rawCustomRows
+          .filter((r): r is unknown[] => Array.isArray(r))
+          .slice(0, 250)
+          .map((r) =>
+            headers.map((_, idx) => {
+              const cell = r[idx];
+              if (typeof cell === "number" && Number.isFinite(cell)) return Number(cell.toFixed(2));
+              return String(cell ?? "").slice(0, 160);
+            })
+          );
+      }
+
+      const sheetObj: GeneratedSpreadsheetFile = {
+        id: `gen-sheet-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        fileName,
+        sheetName,
+        headers,
+        rows,
+        summary: `${rows.length} linha(s) · ${headers.length} coluna(s)`,
+      };
+
+      generatedSpreadsheets?.push(sheetObj);
+
+      return {
+        success: true,
+        title: sheetObj.title,
+        fileName: sheetObj.fileName,
+        rowCount: rows.length,
+        columnCount: headers.length,
+        note: "O cartão para descarregar em Excel (.xlsx) e CSV já foi anexado à resposta.",
       };
     }
 
