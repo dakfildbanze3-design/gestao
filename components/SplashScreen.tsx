@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrandLogo } from '@/components/BrandLogo';
 
 interface SplashScreenProps {
@@ -12,10 +12,18 @@ interface SplashScreenProps {
 
 export function SplashScreen({
   isDarkMode,
-  label = 'A preparar o seu painel',
   subtitle = 'Controlo financeiro inteligente',
   children,
 }: SplashScreenProps) {
+  const [activeDot, setActiveDot] = useState(0);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setActiveDot((prev) => (prev + 1) % 5);
+    }, 380);
+    return () => clearInterval(interval);
+  }, []);
+
   const modeClass =
     isDarkMode === true
       ? 'splash-dark dark'
@@ -35,11 +43,12 @@ export function SplashScreen({
     >
       {children}
 
-      {/* Top spacer to keep brand lockup optically centered */}
-      <div className="h-5 shrink-0" aria-hidden="true" />
+      {/* Top spacer to keep logo perfectly centered vertically */}
+      <div className="h-6 shrink-0" aria-hidden="true" />
 
-      <div className="splash-enter relative flex flex-col items-center text-center">
-        {/* Subtle ambient halo (visible only in dark mode via CSS) */}
+      {/* Center Group: Logo + Subtitle + 5 loading dots */}
+      <div className="splash-enter my-auto flex flex-col items-center text-center">
+        {/* Subtle ambient halo */}
         <div
           aria-hidden="true"
           className="splash-halo pointer-events-none absolute -top-8 left-1/2 -translate-x-1/2 w-48 h-48 rounded-full"
@@ -51,26 +60,34 @@ export function SplashScreen({
           className="splash-badge relative z-10"
         />
 
-        <h1 className="splash-title mt-7 text-[26px] sm:text-[30px] font-bold tracking-[-0.03em] leading-[1.15]">
-          Gestão de Negócio
-        </h1>
-
-        <p className="splash-subtitle mt-2 text-[14px] sm:text-[15px] font-normal tracking-[-0.01em]">
+        <p className="splash-subtitle mt-4 text-[14px] sm:text-[15px] font-medium tracking-[-0.01em]">
           {subtitle}
         </p>
 
-        {/* Minimal horizontal progress indicator (compositor-only transform) */}
-        <div
-          aria-hidden="true"
-          className="splash-track mt-7 w-[168px] sm:w-[196px] h-[4px] rounded-full overflow-hidden relative"
-        >
-          <div className="splash-bar h-full w-[42%] rounded-full" />
+        {/* 5 Loading Dots (Facebook style animation) */}
+        <div className="flex items-center justify-center gap-2 mt-6" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map((i) => {
+            const isActive = i === activeDot;
+            return (
+              <div
+                key={i}
+                className={`transition-all duration-300 rounded-full ${
+                  isActive
+                    ? 'w-3 h-3 bg-[#0EA5E9] scale-110 shadow-sm'
+                    : 'w-2 h-2 bg-slate-300 dark:bg-zinc-700'
+                }`}
+              />
+            );
+          })}
         </div>
       </div>
 
-      <p className="splash-caption text-xs font-medium tracking-[0.01em]">
-        {label}
-      </p>
+      {/* Footer: App Name at the bottom */}
+      <div className="splash-caption pb-2 text-center">
+        <span className="text-sm font-black tracking-[-0.02em] uppercase opacity-85">
+          Gestão de Negócio
+        </span>
+      </div>
     </div>
   );
 }
