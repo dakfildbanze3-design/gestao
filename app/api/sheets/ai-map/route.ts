@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyAuthenticatedRequest } from '@/lib/serverAuth';
+import { checkUserSuspended, logAiUsage, verifyAuthenticatedRequest } from '@/lib/serverAuth';
 import { CANDIDATE_MODELS, checkUserRateLimit, getGeminiClient } from '@/lib/geminiServer';
 import type { StagedAIAction } from '@/types/business';
 
@@ -43,6 +43,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const suspension = await checkUserSuspended(auth.supabase, auth.user.id);
+    if (suspension.suspended) {
+      void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', status: 'blocked' });
+      return NextResponse.json(
+        { error: suspension.reason || 'Esta conta está temporariamente suspensa pela administração.' },
+        { status: 403 }
+      );
+    }
+
     const rateCheck = checkUserRateLimit(auth.user.id, 'sheets_ai_map', 15, 10 * 60 * 1000);
     if (!rateCheck.allowed) {
       return NextResponse.json(
@@ -50,6 +59,8 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
       );
     }
+
+    void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', model: CANDIDATE_MODELS[0], status: 'ok' });
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {

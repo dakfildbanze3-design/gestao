@@ -30,6 +30,8 @@ import { LegalModal } from '@/components/LegalModal';
 import { ChatView } from '@/components/ChatView';
 import { AuthView } from '@/components/AuthView';
 import { OnboardingScreen, OnboardingResult } from '@/components/OnboardingScreen';
+import { SplashScreen } from '@/components/SplashScreen';
+import { SystemAnnouncementBanner } from '@/components/SystemAnnouncementBanner';
 import {
   executeAction,
   executeActionBatch,
@@ -43,6 +45,7 @@ import { Moon, Sun } from 'lucide-react';
 
 function sanitizeNextRoute(nextParam: string | null): string {
   if (!nextParam || !nextParam.startsWith('/')) return ROUTES.dashboard;
+  if (nextParam === ROUTES.admin) return ROUTES.admin;
   const resolved = resolveRoute(nextParam);
   if (resolved && (resolved.type === 'workspace' || resolved.type === 'plans')) {
     return nextParam;
@@ -79,9 +82,16 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     taxRate: 0,
   });
 
+  const [hasLoadedTheme, setHasLoadedTheme] = useState(false);
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      setIsDarkMode(localStorage.getItem('business_dark_mode') === 'true');
+      const savedDark = localStorage.getItem('business_dark_mode');
+      const prefersDark =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      setIsDarkMode(savedDark === null ? prefersDark : savedDark === 'true');
+      setHasLoadedTheme(true);
       setInitialStorePrefs({
         storeName: localStorage.getItem('business_store_name') || '',
         currency: localStorage.getItem('business_currency') || 'MT (Meticais)',
@@ -92,6 +102,12 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (!hasLoadedTheme || typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', isDarkMode);
+    document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
+  }, [hasLoadedTheme, isDarkMode]);
 
   useEffect(() => {
     if (searchParams?.get('recovery') === '1') {
@@ -845,16 +861,9 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
 
   if (isProtectedRoute && (authLoading || !user)) {
     return (
-      <div
-        className={`min-h-[100dvh] flex flex-col items-center justify-center gap-4 ${
-          isDarkMode ? 'dark bg-zinc-950 text-zinc-100' : 'bg-gray-50 text-gray-900'
-        }`}
-      >
+      <SplashScreen isDarkMode={hasLoadedTheme ? isDarkMode : undefined}>
         <FeedbackHost />
-        <img src="/logo.png" alt="Logo" className="w-16 h-16 rounded-2xl object-cover shadow-lg shrink-0" />
-        <div className="text-xl font-bold tracking-[-0.02em]">Gestão de Negócio</div>
-        <div className="text-sm font-medium text-gray-500">Carregando...</div>
-      </div>
+      </SplashScreen>
     );
   }
 
@@ -990,6 +999,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                     : 'gap-2.5 lg:h-full lg:overflow-y-auto overscroll-contain'
                 }`}
               >
+                {currentTab !== 'chat' && <SystemAnnouncementBanner />}
                 {currentTab !== 'chat' && <PwaInstallBanner isDarkMode={isDarkMode} />}
 
                 {currentTab === 'dashboard' && (
@@ -1239,15 +1249,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
 
 export function AppWorkspaceShell({ children }: { children: React.ReactNode }) {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-gray-50 text-gray-900">
-          <img src="/logo.png" alt="Logo" className="w-16 h-16 rounded-2xl object-cover shadow-lg shrink-0" />
-          <div className="text-xl font-bold tracking-[-0.02em]">Gestão de Negócio</div>
-          <div className="text-sm font-medium text-gray-500">Carregando...</div>
-        </div>
-      }
-    >
+    <Suspense fallback={<SplashScreen />}>
       <AppWorkspaceInner>{children}</AppWorkspaceInner>
     </Suspense>
   );

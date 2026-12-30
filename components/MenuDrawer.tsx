@@ -162,35 +162,32 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
             onClose();
             onOpenUpgrade();
           }}
-          className="block p-[1.5px] rounded-xl bg-gradient-to-r from-blue-500 to-pink-500 cursor-pointer transition-opacity hover:opacity-95 shadow-xs"
+          className={`block rounded-xl border p-3.5 cursor-pointer transition-colors ${
+            isDarkMode
+              ? 'bg-[#11141A] border-zinc-800 hover:border-sky-500/60'
+              : 'bg-sky-50/60 border-sky-200 hover:border-sky-400'
+          }`}
         >
-          <div
-            className={`relative overflow-hidden rounded-[10.5px] p-3.5 ${
-              isDarkMode ? 'bg-zinc-800' : 'bg-white'
-            }`}
-          >
-            <Sparkles className="absolute -top-3 -right-3 w-16 h-16 text-pink-500/10 rotate-12 pointer-events-none" />
-            <div className="relative z-10 flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <div
-                  className={`p-1.5 rounded-lg border ${
-                    isDarkMode ? 'bg-zinc-700 border-zinc-600' : 'bg-blue-50 border-blue-100'
-                  }`}
-                >
-                  <Sparkles className="w-4 h-4 text-pink-600 dark:text-pink-400" />
-                </div>
-                <h4 className="text-sm font-black tracking-tight leading-tight text-gray-900 dark:text-white">
-                  Plano Empresarial
-                </h4>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <div
+                className={`p-1.5 rounded-lg border ${
+                  isDarkMode ? 'bg-sky-500/10 border-sky-500/30' : 'bg-white border-sky-200'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-[#0EA5E9]" />
               </div>
-              <p className="text-xs font-medium text-gray-600 dark:text-gray-300 leading-relaxed">
-                Veja os planos do sistema e as novidades de{' '}
-                <strong className="text-gray-900 dark:text-white font-bold">
-                  gestão multiloja e equipa
-                </strong>{' '}
-                que chegam em breve.
-              </p>
+              <h4 className="text-sm font-bold tracking-tight leading-tight text-slate-900 dark:text-white">
+                Plano Empresarial
+              </h4>
             </div>
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+              Veja os planos do sistema e as novidades de{' '}
+              <strong className="text-slate-900 dark:text-white font-bold">
+                gestão multiloja e equipa
+              </strong>{' '}
+              que chegam em breve.
+            </p>
           </div>
         </Link>
       </div>

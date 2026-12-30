@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAuthenticatedRequest } from "@/lib/serverAuth";
+import { checkUserSuspended, logAiUsage, verifyAuthenticatedRequest } from "@/lib/serverAuth";
 import {
   CANDIDATE_MODELS,
   checkUserRateLimit,
@@ -31,10 +31,19 @@ export async function POST(req: NextRequest) {
     }
 
     const auth = await verifyAuthenticatedRequest(req);
-    if (!auth.user) {
+    if (!auth.user || !auth.supabase) {
       return NextResponse.json(
         { error: auth.error || "Acesso não autorizado. Faça login para gerar relatórios." },
         { status: auth.status || 401 }
+      );
+    }
+
+    const suspension = await checkUserSuspended(auth.supabase, auth.user.id);
+    if (suspension.suspended) {
+      void logAiUsage({ userId: auth.user.id, scope: "report", status: "blocked" });
+      return NextResponse.json(
+        { error: suspension.reason || "Esta conta está temporariamente suspensa pela administração." },
+        { status: 403 }
       );
     }
 
@@ -172,6 +181,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
       );
     }
 
+    void logAiUsage({ userId: auth.user.id, scope: "report", model: CANDIDATE_MODELS[0], status: "ok" });
     return NextResponse.json({ reportText: responseText });
   } catch (error: unknown) {
     console.error("Erro na API de relatório:", error);

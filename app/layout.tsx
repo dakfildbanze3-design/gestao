@@ -48,7 +48,10 @@ export const metadata: Metadata = {
     title: 'Gestão de Negócio',
   },
   icons: {
-    icon: '/logo.png',
+    icon: [
+      { url: '/logo.svg', type: 'image/svg+xml' },
+      { url: '/logo.png', type: 'image/png' },
+    ],
     apple: '/logo.png',
   },
 };
@@ -59,8 +62,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   interactiveWidget: 'resizes-content',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#000000' },
+    { media: '(prefers-color-scheme: light)', color: '#f8fafc' },
+    { media: '(prefers-color-scheme: dark)', color: '#09090b' },
   ],
 };
 
@@ -69,8 +72,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="pt-MZ"
       className={`${radioCanadaBig.variable} ${sourceSerif4.variable} ${ibmPlexMono.variable}`}
+      suppressHydrationWarning
     >
-      <body className="font-sans bg-white text-gray-900 antialiased min-h-[100dvh] text-base" suppressHydrationWarning>
+      <body className="font-sans bg-[#f8fafc] dark:bg-[#09090b] text-slate-900 dark:text-zinc-100 antialiased min-h-[100dvh] text-base" suppressHydrationWarning>
         <AppWorkspaceShell>{children}</AppWorkspaceShell>
       </body>
     </html>

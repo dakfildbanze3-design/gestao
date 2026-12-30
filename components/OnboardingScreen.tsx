@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import Image from 'next/image';
+import { BrandLogo } from '@/components/BrandLogo';
 import {
   motion,
   AnimatePresence,
@@ -306,12 +307,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             href="#onboarding-top"
             className="flex items-center gap-3 whitespace-nowrap shrink-0 text-black dark:text-white"
           >
-            <img
-              src="/logo.png"
-              alt="Gestão de Negócio"
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-[8px] object-contain bg-white shrink-0"
-            />
+            <BrandLogo size="sm" variant={isDarkMode ? 'dark' : 'light'} />
             <span className="text-lg sm:text-xl font-bold tracking-[-0.025em] whitespace-nowrap shrink-0">
               Gestão de Negócio
             </span>

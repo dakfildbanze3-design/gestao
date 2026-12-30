@@ -26,6 +26,7 @@ export const ROUTES = {
   plans: '/planos',
   terms: '/termos',
   privacy: '/privacidade',
+  admin: '/558',
 } as const;
 
 export const ROUTE_BY_TAB: Record<ViewTab, string> = {

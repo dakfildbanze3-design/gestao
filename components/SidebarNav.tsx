@@ -7,6 +7,7 @@ import type { User } from '@supabase/supabase-js';
 import { ViewTab } from '@/types/business';
 import { ROUTE_BY_TAB, ROUTES } from '@/lib/routes';
 import { supabaseService, UserProfile } from '@/lib/supabaseService';
+import { BrandLogo } from '@/components/BrandLogo';
 import {
   Package,
   DollarSign,
@@ -76,7 +77,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             <div className="bg-white dark:bg-black py-1 px-2.5 flex items-center justify-between w-full">
               <div className="flex items-center gap-1.5 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <img src="/logo.png" alt="Logo" className="w-6 h-6 rounded-md object-cover shrink-0" />
+                  <BrandLogo size="xs" />
                   <h1 className="text-lg font-bold text-gray-900 dark:text-white tracking-[-0.02em] truncate">
                     Gestão
                   </h1>
@@ -245,7 +246,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         <div className="flex flex-col items-center gap-2.5 w-full px-[5px]">
           {/* App Logo Header for Desktop Sidebar */}
           <div className="py-1.5 flex flex-col items-center justify-center">
-            <img src="/logo.png" alt="Logo" className="w-10 h-10 rounded-xl object-cover shadow-xs shrink-0" />
+            <BrandLogo size="lg" />
           </div>
 
           {/* Dashboard Tab */}

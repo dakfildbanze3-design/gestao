@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { BeforeInstallPromptEvent, PwaInstallModal } from '@/components/PwaInstallModal';
+import { BrandLogo } from '@/components/BrandLogo';
 
 const DISMISS_KEY = 'pwa_banner_dismissed';
 
@@ -86,11 +87,7 @@ export const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({ isDarkMode =
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/logo.png"
-              alt="Gestão de Negócio"
-              className="w-8 h-8 rounded-lg object-contain shrink-0 border border-gray-200 dark:border-zinc-700 bg-white"
-            />
+            <BrandLogo size="sm" variant={isDarkMode ? 'dark' : 'light'} />
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-bold leading-tight truncate">
                 Instalar Gestão de Negócio

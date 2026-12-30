@@ -50,11 +50,22 @@ export async function GET() {
   }
 
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('feedbacks')
       .select('id, author_name, role, comment, rating, avatar_url, created_at')
+      .eq('status', 'published')
       .order('created_at', { ascending: false })
       .limit(50);
+
+    if (error) {
+      const fallback = await supabase
+        .from('feedbacks')
+        .select('id, author_name, role, comment, rating, avatar_url, created_at')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      data = fallback.data;
+      error = fallback.error;
+    }
 
     if (error) {
       return NextResponse.json(

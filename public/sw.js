@@ -1,5 +1,5 @@
-const CACHE_NAME = 'gestao-negocio-v2';
-const PRECACHE_URLS = ['/manifest.json', '/logo.png', '/logo.svg'];
+const CACHE_NAME = 'gestao-negocio-v3';
+const PRECACHE_URLS = ['/manifest.json', '/logo.png', '/logo.svg', '/logo-maskable.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

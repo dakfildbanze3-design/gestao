@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAuthenticatedRequest } from "@/lib/serverAuth";
+import { checkUserSuspended, logAiUsage, verifyAuthenticatedRequest } from "@/lib/serverAuth";
 import {
   CANDIDATE_MODELS,
   checkUserRateLimit,
@@ -163,6 +163,18 @@ export async function POST(req: NextRequest) {
     const { user, supabase } = auth;
     const userId = user.id;
 
+    const suspension = await checkUserSuspended(supabase, userId);
+    if (suspension.suspended) {
+      void logAiUsage({ userId, scope: "chat", status: "blocked" });
+      return NextResponse.json(
+        {
+          error: suspension.reason || "Esta conta está temporariamente suspensa pela administração.",
+          text: "• **Conta Suspensa**: Contacte a administração da plataforma para mais detalhes.",
+        },
+        { status: 403 }
+      );
+    }
+
     // Rate limiting: max 30 chat requests per 10 minutes per user
     const rateCheck = checkUserRateLimit(userId, "chat", 30, 10 * 60 * 1000);
     if (!rateCheck.allowed) {
@@ -177,6 +189,8 @@ export async function POST(req: NextRequest) {
         }
       );
     }
+
+    void logAiUsage({ userId, scope: "chat", model: CANDIDATE_MODELS[0], status: "ok" });
 
     let rawBody: unknown;
     try {

@@ -9,6 +9,10 @@ export interface UserProfile {
   business_name?: string | null;
   avatar_url?: string | null;
   email?: string | null;
+  role?: 'owner' | 'admin' | string | null;
+  status?: 'active' | 'suspended' | string | null;
+  plan?: 'free' | 'pro' | string | null;
+  plan_expires_at?: string | null;
   updated_at?: string | null;
 }
 

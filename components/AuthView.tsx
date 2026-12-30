@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { supabaseService } from '@/lib/supabaseService';
+import { BrandLogo } from '@/components/BrandLogo';
 import {
   Mail,
   Lock,
@@ -236,11 +237,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         <div className="hidden md:flex flex-col justify-between p-8 lg:p-10 bg-[linear-gradient(180deg,#CFE8FF_0%,#EAF4FF_55%,#FFF9E2_100%)] dark:bg-[linear-gradient(180deg,#0F2440_0%,#111927_60%,#1C1910_100%)] border-r border-zinc-200/80 dark:border-zinc-800">
           <div className="flex flex-col gap-6">
             <div className="flex items-center gap-3">
-              <img
-                src="/logo.png"
-                alt="Gestão de Negócio"
-                className="w-10 h-10 rounded-xl object-contain bg-white shadow-xs shrink-0"
-              />
+              <BrandLogo size="lg" />
               <div>
                 <div className="text-base font-bold tracking-tight text-black dark:text-white">
                   Gestão de Negócio
@@ -307,7 +304,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           <div className="flex flex-col gap-5">
             {/* Compact Mobile Logo Header */}
             <div className="flex md:hidden items-center justify-center gap-2.5">
-              <img src="/logo.png" alt="Logo" className="w-9 h-9 rounded-xl object-contain bg-white shadow-xs" />
+              <BrandLogo size="md" />
               <span className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white">
                 Gestão de Negócio
               </span>
