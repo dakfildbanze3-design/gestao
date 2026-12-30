@@ -111,10 +111,28 @@ export const FormattedResponseText: React.FC<FormattedResponseTextProps> = ({
           );
         }
 
+        let safeExternalUrl: string | null = null;
+        try {
+          const parsedUrl = new URL(target);
+          if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
+            safeExternalUrl = parsedUrl.toString();
+          }
+        } catch {
+          safeExternalUrl = null;
+        }
+
+        if (!safeExternalUrl) {
+          return (
+            <span key={idx} className="font-medium text-zinc-700 dark:text-zinc-300">
+              {label}
+            </span>
+          );
+        }
+
         return (
           <a
             key={idx}
-            href={target}
+            href={safeExternalUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1 text-[#2563eb] dark:text-[#60a5fa] underline underline-offset-2 font-medium hover:opacity-80 transition-opacity"

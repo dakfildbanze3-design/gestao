@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseClient } from '@/lib/supabase';
 import { verifyAuthenticatedRequest } from '@/lib/serverAuth';
+import { checkUserRateLimit } from '@/lib/geminiServer';
 import { generateId } from '@/lib/utils';
 
 export interface Feedback {
@@ -79,6 +80,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, error: auth.error || 'Faça login para enviar um feedback.' },
         { status: auth.status || 401 }
+      );
+    }
+
+    const rateCheck = checkUserRateLimit(auth.user.id, 'feedback', 10, 10 * 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { success: false, error: `Muitos envios em sequência. Aguarde ${rateCheck.retryAfterSec}s.` },
+        { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
       );
     }
 

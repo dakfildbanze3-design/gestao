@@ -33,6 +33,7 @@ function isPrivateOrBlockedIpv4(ip: string): boolean {
   if (a === 169 && b === 254) return true; // Link-local / cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true; // Private
   if (a === 192 && b === 168) return true; // Private
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking
   if (a >= 224) return true; // Multicast / reserved
   return false;
 }
@@ -45,11 +46,25 @@ function isPrivateOrBlockedIp(ip: string): boolean {
   }
   if (ver === 6) {
     if (clean === '::' || clean === '::1') return true;
-    if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA
-    if (clean.startsWith('fe80') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
-      return true; // Link-local
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA (fc00::/7)
+    if (
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb')
+    ) {
+      return true; // Link-local (fe80::/10)
     }
     if (clean.startsWith('ff')) return true; // Multicast
+    if (
+      clean.startsWith('64:ff9b:') || // NAT64
+      clean.startsWith('100::') || // Discard
+      clean.startsWith('2001:0:') || // Teredo
+      clean.startsWith('2001:0000:') ||
+      clean.startsWith('2002:') // 6to4
+    ) {
+      return true;
+    }
     if (clean.startsWith('::ffff:')) {
       const mapped = clean.slice(7);
       if (net.isIP(mapped) === 4) return isPrivateOrBlockedIpv4(mapped);

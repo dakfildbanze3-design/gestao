@@ -9,7 +9,7 @@ import { Trash2, Search, ArrowLeft, Filter, Plus, X, TrendingDown, Tag, FileText
 interface ExpensesViewProps {
   transactions: Transaction[];
   currency?: string;
-  onAddTransaction: (t: Omit<Transaction, 'id'>) => void;
+  onAddTransaction: (t: Omit<Transaction, 'id'>) => Promise<boolean | void> | void;
   onUpdateTransaction?: (t: Transaction) => Promise<boolean | void> | void;
   onDeleteTransaction: (id: string) => void;
   onBackToDashboard: () => void;
@@ -109,7 +109,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     const isToday = date === new Date().toISOString().slice(0, 10);
     const finalDate = isToday ? new Date().toISOString() : date;
 
-    onAddTransaction({
+    const ok = await onAddTransaction({
       date: finalDate,
       type: 'expense',
       category,
@@ -117,6 +117,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       amount: Number(amount),
       paymentMethod,
     });
+
+    if (ok === false) return;
 
     setIsModalOpen(false);
     setDescription('');

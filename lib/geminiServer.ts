@@ -26,7 +26,7 @@ const rateBuckets = new Map<string, number[]>();
 
 export function checkUserRateLimit(
   userId: string,
-  scope: "chat" | "report" | "sheets_parse" | "sheets_ai_map",
+  scope: "chat" | "report" | "sheets_parse" | "sheets_ai_map" | "sheets_export" | "feedback",
   maxRequests: number,
   windowMs: number
 ): { allowed: boolean; retryAfterSec: number } {

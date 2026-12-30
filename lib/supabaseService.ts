@@ -89,6 +89,14 @@ let currentUserIdCache: string | null = null;
 let pendingSessionPromise: Promise<Session | null> | null = null;
 let isExplicitSignOut = false;
 
+function isSessionFresh(session: Session | null): session is Session {
+  if (!session?.access_token || !session.user) return false;
+  if (typeof session.expires_at === 'number') {
+    return session.expires_at * 1000 > Date.now() + 5000;
+  }
+  return true;
+}
+
 async function getAuthenticatedUserId(): Promise<string | null> {
   const supabase = getSupabaseClient();
 
@@ -96,13 +104,13 @@ async function getAuthenticatedUserId(): Promise<string | null> {
     return null;
   }
 
-  if (currentUserIdCache) {
+  if (currentUserIdCache && isSessionFresh(currentSessionCache)) {
     return currentUserIdCache;
   }
 
   if (pendingSessionPromise) {
     const session = await pendingSessionPromise;
-    return session?.user?.id ?? currentUserIdCache ?? null;
+    return isSessionFresh(session) ? session.user.id : null;
   }
 
   try {
@@ -111,22 +119,26 @@ async function getAuthenticatedUserId(): Promise<string | null> {
 
       if (error) {
         console.warn('[AUTH] Erro na verificação da sessão (429 ou rede):', error.message || error);
-        return currentSessionCache;
+        return isSessionFresh(currentSessionCache) ? currentSessionCache : null;
       }
 
       if (data.session?.user) {
         currentSessionCache = data.session;
         currentUserCache = data.session.user;
         currentUserIdCache = data.session.user.id;
+      } else {
+        currentSessionCache = null;
+        currentUserCache = null;
+        currentUserIdCache = null;
       }
       return currentSessionCache;
     })();
 
     const session = await pendingSessionPromise;
-    return session?.user?.id ?? currentUserIdCache ?? null;
+    return isSessionFresh(session) ? session.user.id : null;
   } catch (error) {
     console.warn('[AUTH] Exceção ao verificar autenticação:', error);
-    return currentUserIdCache ?? null;
+    return isSessionFresh(currentSessionCache) ? currentSessionCache.user.id : null;
   } finally {
     pendingSessionPromise = null;
   }
@@ -142,16 +154,21 @@ export const supabaseService = {
     if (!supabase) return null;
     try {
       const { data, error } = await supabase.auth.getSession();
-      if (error) return currentSessionCache?.access_token ?? null;
+      if (error) {
+        return isSessionFresh(currentSessionCache) ? currentSessionCache.access_token : null;
+      }
       if (data.session) {
         currentSessionCache = data.session;
         currentUserCache = data.session.user;
         currentUserIdCache = data.session.user.id;
         return data.session.access_token ?? null;
       }
+      currentSessionCache = null;
+      currentUserCache = null;
+      currentUserIdCache = null;
       return null;
     } catch {
-      return currentSessionCache?.access_token ?? null;
+      return isSessionFresh(currentSessionCache) ? currentSessionCache.access_token : null;
     }
   },
 
@@ -408,20 +425,15 @@ export const supabaseService = {
         currentUserIdCache = session.user.id;
         callback(event, session);
       } else if (event === 'SIGNED_OUT' || !session) {
-        if (isExplicitSignOut) {
+        if (isExplicitSignOut || event === 'SIGNED_OUT' || !isSessionFresh(currentSessionCache)) {
           currentSessionCache = null;
           currentUserCache = null;
           currentUserIdCache = null;
           isExplicitSignOut = false;
           callback('SIGNED_OUT', null);
-        } else if (currentUserCache) {
+        } else {
           console.warn('[AUTH] Sessão nula temporária/429 ignorada para evitar logout automático:', event);
           callback('TOKEN_REFRESHED', currentSessionCache);
-        } else {
-          currentSessionCache = null;
-          currentUserCache = null;
-          currentUserIdCache = null;
-          callback(event, null);
         }
       } else {
         callback(event, session);

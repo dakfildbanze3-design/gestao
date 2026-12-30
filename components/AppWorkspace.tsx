@@ -150,10 +150,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
           taxRate: result.taxRate,
         })
         .catch(() => null);
-      router.push(ROUTES.dashboard);
+      router.push(result.targetRoute === 'chat' ? ROUTES.chat : ROUTES.dashboard);
       return;
     }
-    router.push(ROUTES.register);
+    router.push(
+      result.targetRoute === 'chat'
+        ? `${ROUTES.register}?next=${encodeURIComponent(ROUTES.chat)}`
+        : ROUTES.register
+    );
   };
 
   const handleSkipOnboarding = () => {

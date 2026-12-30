@@ -124,15 +124,13 @@ function isDangerousInput(value: unknown): boolean {
   if (!value) return false;
   const str = String(value).toLowerCase();
   const dangerousPatterns = [
-    'drop table',
-    'delete from',
-    'insert into',
-    'select * from',
-    '<script>',
+    '<script',
+    '</script>',
     'javascript:',
-    'union select',
-    'exec(',
-    'eval(',
+    'vbscript:',
+    'data:text/html',
+    'onerror=',
+    'onload=',
   ];
   return dangerousPatterns.some((pattern) => str.includes(pattern));
 }

@@ -86,6 +86,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
 
+    setIsLoadingFeedbacks(true);
     fetch('/api/feedbacks')
       .then((res) => res.json())
       .then((data) => {
@@ -93,7 +94,10 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
           setFeedbacks(data.feedbacks);
         }
       })
-      .catch((e) => console.error('Erro ao carregar feedbacks:', e));
+      .catch((e) => console.error('Erro ao carregar feedbacks:', e))
+      .finally(() => {
+        if (isMounted) setIsLoadingFeedbacks(false);
+      });
 
     return () => {
       isMounted = false;

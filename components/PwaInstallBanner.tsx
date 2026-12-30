@@ -18,7 +18,7 @@ export const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({ isDarkMode =
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if ('serviceWorker' in navigator) {
+    if ('serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
       navigator.serviceWorker.register('/sw.js').catch((err) => {
         console.warn('Falha ao registar service worker:', err);
       });

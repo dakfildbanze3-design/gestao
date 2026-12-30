@@ -1232,47 +1232,57 @@ export const ChatView: React.FC<ChatViewProps> = ({
       </div>
 
       <AnimatePresence>
-        {previewImageUrl && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            onClick={() => setPreviewImageUrl(null)}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <div
-              className="relative max-w-4xl max-h-[90dvh] flex flex-col items-center gap-3"
-              onClick={(e) => e.stopPropagation()}
+        {previewImageUrl && (() => {
+          const trimmed = previewImageUrl.trim();
+          const isSafePreviewUrl =
+            trimmed.startsWith('blob:') ||
+            trimmed.startsWith('/') ||
+            trimmed.startsWith('https://') ||
+            /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+          if (!isSafePreviewUrl) return null;
+
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setPreviewImageUrl(null)}
+              className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
             >
-              <div className="flex items-center gap-2 self-end">
-                <a
-                  href={previewImageUrl}
-                  download={`anexo-chat-${Date.now()}.jpg`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors"
-                  title="Transferir imagem"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Guardar</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPreviewImageUrl(null)}
-                  className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors focus-visible:outline-none"
-                  title="Fechar pré-visualização"
-                  aria-label="Fechar pré-visualização"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div
+                className="relative max-w-4xl max-h-[90dvh] flex flex-col items-center gap-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-2 self-end">
+                  <a
+                    href={trimmed}
+                    download={`anexo-chat-${Date.now()}.jpg`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors"
+                    title="Transferir imagem"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Guardar</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImageUrl(null)}
+                    className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors focus-visible:outline-none"
+                    title="Fechar pré-visualização"
+                    aria-label="Fechar pré-visualização"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <img
+                  src={trimmed}
+                  alt="Pré-visualização ampliada"
+                  className="max-w-full max-h-[80dvh] rounded-2xl object-contain shadow-2xl border border-white/10"
+                />
               </div>
-              <img
-                src={previewImageUrl}
-                alt="Pré-visualização ampliada"
-                className="max-w-full max-h-[80dvh] rounded-2xl object-contain shadow-2xl border border-white/10"
-              />
-            </div>
-          </motion.div>
-        )}
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

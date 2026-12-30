@@ -272,12 +272,20 @@ export const MyDebtsView: React.FC<MyDebtsViewProps> = ({
                     <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-gray-400 mt-1 font-medium">
                       <span>Registo: {formatDate(debt.date)}</span>
                       {debt.dueDate && <span>Vencimento: <strong className="text-rose-700 dark:text-rose-400">{formatDate(debt.dueDate)}</strong></span>}
-                      {debt.phone && (
-                        <a href={`tel:${debt.phone}`} className="flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-bold">
-                          <Phone className="w-3.5 h-3.5" />
-                          <span>{debt.phone}</span>
-                        </a>
-                      )}
+                      {debt.phone && (() => {
+                        const safeTel = debt.phone.replace(/[^\d+*#]/g, '');
+                        return safeTel ? (
+                          <a href={`tel:${safeTel}`} className="flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-bold">
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>{debt.phone}</span>
+                          </a>
+                        ) : (
+                          <span className="flex items-center gap-1 text-gray-600 dark:text-gray-300 font-bold">
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>{debt.phone}</span>
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>

@@ -15,7 +15,7 @@ import {
   FileSpreadsheet,
   Download,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { supabaseService } from '@/lib/supabaseService';
 import { ChatMessage, ChatSession } from '@/lib/memoryService';
 import { ActionUndoPayload, GeneratedSpreadsheetFile, StagedAIAction, ViewTab } from '@/types/business';
 import { FormattedResponseText } from './FormattedResponseText';
@@ -30,13 +30,42 @@ function escapeChatCsvCell(val: unknown): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function downloadGeneratedXlsx(sheet: GeneratedSpreadsheetFile) {
-  const wb = XLSX.utils.book_new();
-  const aoa = [sheet.headers, ...sheet.rows];
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  XLSX.utils.book_append_sheet(wb, ws, (sheet.sheetName || 'Planilha').slice(0, 31));
-  const outName = sheet.fileName.endsWith('.xlsx') ? sheet.fileName : `${sheet.fileName}.xlsx`;
-  XLSX.writeFile(wb, outName);
+async function downloadGeneratedXlsx(sheet: GeneratedSpreadsheetFile) {
+  try {
+    const token = await supabaseService.getAccessToken();
+    if (!token) {
+      downloadGeneratedCsv(sheet);
+      return;
+    }
+    const res = await fetch('/api/sheets/export', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        fileName: sheet.fileName,
+        sheetName: sheet.sheetName,
+        headers: sheet.headers,
+        rows: sheet.rows,
+      }),
+    });
+    if (!res.ok) {
+      downloadGeneratedCsv(sheet);
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = sheet.fileName.endsWith('.xlsx') ? sheet.fileName : `${sheet.fileName}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    downloadGeneratedCsv(sheet);
+  }
 }
 
 function downloadGeneratedCsv(sheet: GeneratedSpreadsheetFile) {
