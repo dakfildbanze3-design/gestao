@@ -25,6 +25,6 @@ export async function GET(req: NextRequest) {
     isAdmin: true,
     profile: auth.profile,
     serviceRoleConfigured: !auth.serviceRoleMissing,
-    cloudflare: auth.cloudflare,
+    pinRequired: Boolean(auth.pinRequired),
   });
 }

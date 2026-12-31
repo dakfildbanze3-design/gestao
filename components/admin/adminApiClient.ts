@@ -22,6 +22,7 @@ export async function adminFetch<T>(
   serviceRoleMissing?: boolean;
   cloudflareRequired?: boolean;
   cloudflareSetupNeeded?: boolean;
+  pinRequired?: boolean;
 }> {
   const token = await supabaseService.getAccessToken();
   if (!token) {

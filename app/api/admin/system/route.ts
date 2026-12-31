@@ -91,11 +91,6 @@ export async function GET(req: NextRequest) {
         detail: hasAvatarsBucket ? 'Bucket público de avatares encontrado.' : 'Bucket avatars não detetado no Storage.',
       },
       {
-        name: 'Proteção Cloudflare',
-        status: auth.cloudflare?.ok ? 'ok' : auth.cloudflare?.setupNeeded ? 'missing' : 'warning',
-        detail: auth.cloudflare?.statusMessage || 'Proteção Cloudflare verificada no servidor.',
-      },
-      {
         name: 'Migration Admin (RBAC/Auditoria)',
         status: migrationReady ? 'ok' : 'warning',
         detail: migrationReady

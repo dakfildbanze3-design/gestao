@@ -17,7 +17,7 @@ const SIZE_CLASSES: Record<BrandLogoSize, string> = {
   sm: 'w-8 h-8 rounded-[8px] p-[3px]',
   md: 'w-9 h-9 rounded-xl p-[4px]',
   lg: 'w-10 h-10 rounded-xl p-[4px]',
-  splash: 'w-[88px] h-[88px] sm:w-[96px] sm:h-[96px] rounded-[24px] p-3.5',
+  splash: 'w-[88px] h-[88px] sm:w-[96px] sm:h-[96px]',
 };
 
 const FRAME_CLASSES: Record<'auto' | 'light' | 'dark', string> = {
@@ -34,10 +34,11 @@ export function BrandLogo({
   variant = 'auto',
 }: BrandLogoProps) {
   const frameClass = framed ? FRAME_CLASSES[variant] : '';
+  const splashPaddingClass = size === 'splash' && framed ? 'rounded-[24px] p-3.5' : '';
 
   return (
     <span
-      className={`inline-flex items-center justify-center shrink-0 overflow-hidden select-none ${SIZE_CLASSES[size]} ${frameClass} ${className}`}
+      className={`inline-flex items-center justify-center shrink-0 overflow-hidden select-none ${SIZE_CLASSES[size]} ${splashPaddingClass} ${frameClass} ${className}`}
     >
       <img
         src="/logo.svg"

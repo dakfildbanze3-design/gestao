@@ -1,10 +1,7 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { NextRequest } from 'next/server';
 import { getSupabaseAdminClient } from './supabaseAdmin';
-import {
-  checkAdminCloudflareProtection,
-  type CloudflareProtectionStatus,
-} from './cloudflareProtection';
+import { verifyPinSessionToken, ADMIN_PIN_COOKIE } from '@/lib/adminPinAuth';
 import type { AccountStatus, AdminRole } from './adminTypes';
 
 export interface AuthVerificationResult {
@@ -99,9 +96,7 @@ export interface AdminAuthResult {
   error?: string;
   status?: number;
   serviceRoleMissing?: boolean;
-  cloudflare?: CloudflareProtectionStatus;
-  cloudflareRequired?: boolean;
-  cloudflareSetupNeeded?: boolean;
+  pinRequired?: boolean;
 }
 
 /**
@@ -183,19 +178,17 @@ export async function verifyAdminRequest(
     status: accountStatus,
   };
 
-  const cloudflare = await checkAdminCloudflareProtection(req, baseAuth.user.id);
-
-  if (!options.skipCloudflare && !cloudflare.ok) {
+  const pinCookie = req.cookies.get(ADMIN_PIN_COOKIE)?.value;
+  const pinValid = verifyPinSessionToken(pinCookie, resolvedProfile.email);
+  if (!pinValid) {
     return {
       user: baseAuth.user,
       profile: resolvedProfile,
       adminClient: null,
       serviceRoleMissing: !adminClient,
-      cloudflare,
-      cloudflareRequired: !cloudflare.setupNeeded,
-      cloudflareSetupNeeded: cloudflare.setupNeeded,
-      error: cloudflare.error || 'Verificação Cloudflare necessária.',
-      status: cloudflare.status || 403,
+      pinRequired: true,
+      error: 'Confirmação de E-mail e PIN necessária para aceder ao painel admin.',
+      status: 403,
     };
   }
 
@@ -205,7 +198,6 @@ export async function verifyAdminRequest(
       profile: resolvedProfile,
       adminClient: null,
       serviceRoleMissing: true,
-      cloudflare,
       error: 'Configure SUPABASE_SERVICE_ROLE_KEY no servidor para gerir dados administrativos.',
       status: 503,
     };
@@ -216,7 +208,6 @@ export async function verifyAdminRequest(
     profile: resolvedProfile,
     adminClient,
     serviceRoleMissing: !adminClient,
-    cloudflare,
   };
 }
 

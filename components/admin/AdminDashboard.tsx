@@ -29,6 +29,7 @@ import { ROUTES } from '@/lib/routes';
 import type { AdminOverviewData } from '@/lib/adminTypes';
 import { adminFetch, setCloudflareClearanceToken } from './adminApiClient';
 import { CloudflareGate } from './CloudflareGate';
+import { AdminPinGate } from './AdminPinGate';
 import { AdminOverviewTab } from './AdminOverviewTab';
 import { AdminUsersTab } from './AdminUsersTab';
 import { AdminFeedbacksTab } from './AdminFeedbacksTab';
@@ -63,6 +64,7 @@ export function AdminDashboard() {
     | 'cloudflare_setup_needed'
     | 'cloudflare_access_blocked'
     | 'cloudflare_challenge'
+    | 'pin_challenge'
   >('loading');
   const [accessMessage, setAccessMessage] = useState('');
   const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
@@ -107,13 +109,9 @@ export function AdminDashboard() {
     if (res.ok && res.data) {
       setOverview(res.data);
       setAccessState('ok');
-    } else if (res.cloudflareSetupNeeded) {
-      setAccessState('cloudflare_setup_needed');
-      setAccessMessage(res.error || 'Configure a Cloudflare no servidor.');
-    } else if (res.cloudflareRequired) {
-      setCloudflareClearanceToken(null);
-      setAccessState('cloudflare_challenge');
-      setAccessMessage(res.error || 'Conclua novamente a verificação Cloudflare.');
+    } else if (res.pinRequired) {
+      setAccessState('pin_challenge');
+      setAccessMessage(res.error || 'Confirmação de PIN necessária.');
     } else if (res.serviceRoleMissing || res.status === 503) {
       setAccessState('setup_needed');
       setAccessMessage(res.error || 'Configure SUPABASE_SERVICE_ROLE_KEY no servidor.');
@@ -142,32 +140,14 @@ export function AdminDashboard() {
       isAdmin: boolean;
       profile: { id: string; email: string; fullName: string };
       serviceRoleConfigured: boolean;
-      cloudflare?: {
-        ok: boolean;
-        mode: string;
-        setupNeeded: boolean;
-        accessRequired: boolean;
-        turnstileRequired: boolean;
-        turnstileSiteKey: string | null;
-        statusMessage: string;
-      };
+      pinRequired?: boolean;
     }>('/api/admin/me');
 
     if (me.ok && me.data?.isAdmin) {
       setAdminProfile(me.data.profile);
-      const cf = me.data.cloudflare;
-      setCloudflareMode(cf?.mode || null);
-      setTurnstileSiteKey(cf?.turnstileSiteKey || null);
 
-      if (cf?.setupNeeded) {
-        setAccessState('cloudflare_setup_needed');
-        setAccessMessage(cf.statusMessage);
-      } else if (cf?.accessRequired) {
-        setAccessState('cloudflare_access_blocked');
-        setAccessMessage(cf.statusMessage);
-      } else if (cf?.turnstileRequired) {
-        setAccessState('cloudflare_challenge');
-        setAccessMessage(cf.statusMessage);
+      if (me.data.pinRequired) {
+        setAccessState('pin_challenge');
       } else if (!me.data.serviceRoleConfigured) {
         setAccessState('setup_needed');
         setAccessMessage('Defina SUPABASE_SERVICE_ROLE_KEY nas variáveis do servidor e execute a migration SQL.');
@@ -205,8 +185,6 @@ export function AdminDashboard() {
     return (
       <SplashScreen
         isDarkMode={hasLoadedTheme ? isDarkMode : undefined}
-        subtitle="Administração da plataforma"
-        label="A validar permissões..."
       >
         <FeedbackHost />
       </SplashScreen>
@@ -234,6 +212,15 @@ export function AdminDashboard() {
           </Link>
         </div>
       </div>
+    );
+  }
+
+  if (accessState === 'pin_challenge') {
+    return (
+      <AdminPinGate
+        isDarkMode={isDarkMode}
+        onVerified={() => void verifyAccess()}
+      />
     );
   }
 

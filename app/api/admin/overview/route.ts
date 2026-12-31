@@ -10,8 +10,7 @@ export async function GET(req: NextRequest) {
       {
         error: auth.error || 'Acesso administrativo indisponível.',
         serviceRoleMissing: Boolean(auth.serviceRoleMissing),
-        cloudflareRequired: Boolean(auth.cloudflareRequired),
-        cloudflareSetupNeeded: Boolean(auth.cloudflareSetupNeeded),
+        pinRequired: Boolean(auth.pinRequired),
       },
       { status: auth.status || 403 }
     );
