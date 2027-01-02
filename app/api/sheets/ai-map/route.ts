@@ -60,8 +60,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', model: CANDIDATE_MODELS[0], status: 'ok' });
-
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       return NextResponse.json({ error: 'Corpo inválido.' }, { status: 400 });
@@ -124,6 +122,7 @@ RESPONDA EXCLUSIVAMENTE COM UM OBJETO JSON VÁLIDO NO FORMATO:
 }`;
 
     let parsedJson: Record<string, unknown> | null = null;
+    let usedModel: string = CANDIDATE_MODELS[0];
     let lastError: unknown = null;
 
     for (const modelName of CANDIDATE_MODELS) {
@@ -142,6 +141,7 @@ RESPONDA EXCLUSIVAMENTE COM UM OBJETO JSON VÁLIDO NO FORMATO:
         const candidate = JSON.parse(cleaned) as Record<string, unknown>;
         if (candidate && Array.isArray(candidate.actions)) {
           parsedJson = candidate;
+          usedModel = modelName;
           break;
         }
       } catch (err) {
@@ -150,9 +150,12 @@ RESPONDA EXCLUSIVAMENTE COM UM OBJETO JSON VÁLIDO NO FORMATO:
     }
 
     if (!parsedJson) {
+      void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', model: usedModel, status: 'error' });
       const msg = lastError instanceof Error ? lastError.message : 'Não foi possível mapear as colunas automaticamente.';
       return NextResponse.json({ error: msg }, { status: 500 });
     }
+
+    void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', model: usedModel, status: 'ok' });
 
     const rawActions = Array.isArray(parsedJson.actions) ? parsedJson.actions : [];
     const normalizedActions: StagedAIAction[] = rawActions

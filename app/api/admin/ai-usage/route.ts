@@ -3,13 +3,49 @@ import { verifyAdminRequest } from '@/lib/serverAuth';
 import { getGeminiClient } from '@/lib/geminiServer';
 import type { AdminAiUsageData } from '@/lib/adminTypes';
 
+const RATE_LIMITS: AdminAiUsageData['rateLimits'] = [
+  { scope: 'Chat IA', limit: '30 req / 10 min' },
+  { scope: 'Relatórios IA', limit: '15 req / 10 min' },
+  { scope: 'Mapeamento Planilhas IA', limit: '15 req / 10 min' },
+  { scope: 'Exportação XLSX', limit: '20 req / 10 min' },
+  { scope: 'Feedbacks', limit: '10 req / 10 min' },
+];
+
 export async function GET(req: NextRequest) {
   const auth = await verifyAdminRequest(req);
   if (!auth.adminClient || !auth.profile) {
-    return NextResponse.json({ error: auth.error || 'Acesso negado.' }, { status: auth.status || 403 });
+    return NextResponse.json(
+      {
+        error: auth.error || 'Acesso negado.',
+        pinRequired: Boolean(auth.pinRequired),
+      },
+      { status: auth.status || 403 }
+    );
   }
 
   const db = auth.adminClient;
+  const geminiConfigured = getGeminiClient() !== null;
+
+  // Fast SQL RPC path (unbounded aggregation executed in PostgreSQL)
+  const rpcRes = await db.rpc('admin_get_ai_usage_metrics');
+  if (!rpcRes.error && rpcRes.data) {
+    const payload = rpcRes.data as Partial<AdminAiUsageData>;
+    const data: AdminAiUsageData = {
+      source: payload.source === 'ai_usage_logs' ? 'ai_usage_logs' : 'fallback_counts',
+      total30d: Number(payload.total30d) || 0,
+      total7d: Number(payload.total7d) || 0,
+      errors30d: Number(payload.errors30d) || 0,
+      byScope: Array.isArray(payload.byScope) ? payload.byScope : [],
+      byModel: Array.isArray(payload.byModel) ? payload.byModel : [],
+      daily: Array.isArray(payload.daily) ? payload.daily : [],
+      topUsers: Array.isArray(payload.topUsers) ? payload.topUsers : [],
+      geminiConfigured,
+      rateLimits: RATE_LIMITS,
+    };
+    return NextResponse.json(data);
+  }
+
+  // Fallback path (pre-migration database without RPC)
   const now = new Date();
   const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -122,14 +158,8 @@ export async function GET(req: NextRequest) {
         count: userCounts.get(uid) || 0,
       };
     }),
-    geminiConfigured: getGeminiClient() !== null,
-    rateLimits: [
-      { scope: 'Chat IA', limit: '30 req / 10 min' },
-      { scope: 'Relatórios IA', limit: '15 req / 10 min' },
-      { scope: 'Mapeamento Planilhas IA', limit: '15 req / 10 min' },
-      { scope: 'Exportação XLSX', limit: '20 req / 10 min' },
-      { scope: 'Feedbacks', limit: '10 req / 10 min' },
-    ],
+    geminiConfigured,
+    rateLimits: RATE_LIMITS,
   };
 
   return NextResponse.json(data);

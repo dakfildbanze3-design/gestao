@@ -101,12 +101,12 @@ export interface AdminAuthResult {
 
 /**
  * Verifies a valid Supabase Bearer JWT, public.profiles.role === 'admin'
- * with status !== 'suspended', and Cloudflare protection (Access JWT and/or Turnstile clearance).
+ * with status !== 'suspended', and server-signed admin PIN session cookie.
  * Never trusts client-supplied roles or localStorage.
  */
 export async function verifyAdminRequest(
   req: NextRequest,
-  options: { requireServiceRole?: boolean; skipCloudflare?: boolean } = {}
+  options: { requireServiceRole?: boolean } = {}
 ): Promise<AdminAuthResult> {
   const baseAuth = await verifyAuthenticatedRequest(req);
   if (!baseAuth.user || !baseAuth.supabase) {

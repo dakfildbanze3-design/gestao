@@ -190,8 +190,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    void logAiUsage({ userId, scope: "chat", model: CANDIDATE_MODELS[0], status: "ok" });
-
     let rawBody: unknown;
     try {
       rawBody = await req.json();
@@ -566,6 +564,7 @@ ${JSON.stringify(sanitizedContext)}`;
 
       let finalOutputText = "";
       let activeModelIndex = 0;
+      let usedModel: string = CANDIDATE_MODELS[0];
 
       for (let round = 0; round < 5; round++) {
         let interactionResult: {
@@ -769,6 +768,7 @@ ${JSON.stringify(sanitizedContext)}`;
               };
             }
             activeModelIndex = mIdx;
+            usedModel = modelName;
             break;
           } catch (err) {
             lastErr = err;
@@ -840,12 +840,15 @@ ${JSON.stringify(sanitizedContext)}`;
         Boolean(memoryUpdate.goals?.length);
 
       return {
-        text: finalOutputText.trim(),
-        actions: stagedBundle.actions,
-        requiresConfirmation: stagedBundle.requiresConfirmation,
-        confirmationReason: stagedBundle.confirmationReason,
-        memoryUpdate: hasMemoryUpdate ? memoryUpdate : null,
-        spreadsheets: generatedSpreadsheets,
+        usedModel,
+        payload: {
+          text: finalOutputText.trim(),
+          actions: stagedBundle.actions,
+          requiresConfirmation: stagedBundle.requiresConfirmation,
+          confirmationReason: stagedBundle.confirmationReason,
+          memoryUpdate: hasMemoryUpdate ? memoryUpdate : null,
+          spreadsheets: generatedSpreadsheets,
+        },
       };
     };
 
@@ -864,9 +867,11 @@ ${JSON.stringify(sanitizedContext)}`;
           };
 
           try {
-            const payload = await runConversation(sendEvent);
+            const { payload, usedModel } = await runConversation(sendEvent);
+            void logAiUsage({ userId, scope: "chat", model: usedModel, status: "ok" });
             sendEvent("result", payload);
           } catch (err) {
+            void logAiUsage({ userId, scope: "chat", model: CANDIDATE_MODELS[0], status: "error" });
             const msg = err instanceof Error ? err.message : "Erro ao processar pedido.";
             sendEvent("error", { error: msg });
           } finally {
@@ -888,8 +893,14 @@ ${JSON.stringify(sanitizedContext)}`;
       });
     }
 
-    const result = await runConversation();
-    return NextResponse.json(result);
+    try {
+      const result = await runConversation();
+      void logAiUsage({ userId, scope: "chat", model: result.usedModel, status: "ok" });
+      return NextResponse.json(result.payload);
+    } catch (convErr) {
+      void logAiUsage({ userId, scope: "chat", model: CANDIDATE_MODELS[0], status: "error" });
+      throw convErr;
+    }
   } catch (error) {
     console.error("Chat API Error:", error);
     const errStr = String(error instanceof Error ? error.message : error || "");

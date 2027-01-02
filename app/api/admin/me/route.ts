@@ -4,7 +4,6 @@ import { verifyAdminRequest } from '@/lib/serverAuth';
 export async function GET(req: NextRequest) {
   const auth = await verifyAdminRequest(req, {
     requireServiceRole: false,
-    skipCloudflare: true,
   });
 
   if (!auth.user) {

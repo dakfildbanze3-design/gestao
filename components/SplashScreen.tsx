@@ -35,7 +35,7 @@ export function SplashScreen({
       <div className="h-6 shrink-0" aria-hidden="true" />
 
       {/* Center: Transparent logo (no background) + 5 smooth dots */}
-      <div className="splash-enter my-auto flex flex-col items-center justify-center">
+      <div className="my-auto flex flex-col items-center justify-center">
         <BrandLogo
           size="splash"
           framed={false}

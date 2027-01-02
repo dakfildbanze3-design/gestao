@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GeneratedSpreadsheetFile, StagedAIAction } from "@/types/business";
 import { fetchAndParseExternalSpreadsheet } from "@/lib/spreadsheetParser";
+import { fetchAllRangePages } from "@/lib/paginationHelpers";
 
 export const DESTRUCTIVE_ACTIONS = new Set([
   "DELETE_PRODUCT",
@@ -353,17 +354,33 @@ export async function executeServerToolCall(params: {
       const negMarginOnly = Boolean(args.negative_margin_only);
       const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
 
-      const { data, error } = await supabase
-        .from("products")
-        .select("id, sku, name, category, quantity, min_quantity, purchase_price, sale_price, unit")
-        .eq("user_id", userId)
-        .order("name", { ascending: true });
+      const { data, error } = await fetchAllRangePages<{
+        id: string;
+        sku: string;
+        name: string;
+        category: string;
+        quantity: number | string;
+        min_quantity: number | string;
+        purchase_price: number | string;
+        sale_price: number | string;
+        unit: string;
+      }>(
+        (from, to) =>
+          supabase
+            .from("products")
+            .select("id, sku, name, category, quantity, min_quantity, purchase_price, sale_price, unit")
+            .eq("user_id", userId)
+            .order("name", { ascending: true })
+            .order("id", { ascending: true })
+            .range(from, to),
+        { maxRows: 10000 }
+      );
 
       if (error) {
-        return { error: `Erro ao consultar produtos: ${error.message}` };
+        return { error: `Erro ao consultar produtos: ${error}` };
       }
 
-      const rows = (data || []).map((p) => {
+      const rows = data.map((p) => {
         const purchase = Number(p.purchase_price) || 0;
         const sale = Number(p.sale_price) || 0;
         const qty = Number(p.quantity) || 0;
@@ -414,18 +431,37 @@ export async function executeServerToolCall(params: {
       const search = normalizeText(args.search);
       const limit = Math.min(100, Math.max(1, Number(args.limit) || 30));
 
-      const { data, error } = await supabase
-        .from("transactions")
-        .select("id, date, type, category, description, amount, payment_method, product_id, quantity")
-        .eq("user_id", userId)
-        .order("date", { ascending: false })
-        .limit(1000);
+      const { data, error } = await fetchAllRangePages<{
+        id: string;
+        date: string;
+        type: string;
+        category: string;
+        description: string;
+        amount: number | string;
+        payment_method: string;
+        product_id: string | null;
+        quantity: number | string | null;
+      }>(
+        (from, to) => {
+          let qBuilder = supabase
+            .from("transactions")
+            .select("id, date, type, category, description, amount, payment_method, product_id, quantity")
+            .eq("user_id", userId)
+            .order("date", { ascending: false })
+            .order("id", { ascending: false });
+          if (txType !== "all") qBuilder = qBuilder.eq("type", txType);
+          if (startDate) qBuilder = qBuilder.gte("date", startDate);
+          if (endDate) qBuilder = qBuilder.lte("date", endDate);
+          return qBuilder.range(from, to);
+        },
+        { maxRows: 10000 }
+      );
 
       if (error) {
-        return { error: `Erro ao consultar transações: ${error.message}` };
+        return { error: `Erro ao consultar transações: ${error}` };
       }
 
-      const filtered = (data || []).filter((t) => {
+      const filtered = data.filter((t) => {
         const dStr = String(t.date || "").slice(0, 10);
         if (startDate && dStr < startDate) return false;
         if (endDate && dStr > endDate) return false;
@@ -485,16 +521,31 @@ export async function executeServerToolCall(params: {
       const response: Record<string, unknown> = { today: todayIso };
 
       if (target === "client_debts" || target === "both") {
-        const { data, error } = await supabase
-          .from("debts")
-          .select("id, client_name, phone, amount, description, date, due_date, status")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false });
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          client_name: string;
+          phone: string | null;
+          amount: number | string;
+          description: string;
+          date: string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("debts")
+              .select("id, client_name, phone, amount, description, date, due_date, status")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 5000 }
+        );
 
         if (error) {
-          response.clientDebtsError = error.message;
+          response.clientDebtsError = error;
         } else {
-          const list = (data || [])
+          const list = data
             .map((d) => ({
               id: d.id,
               clientName: d.client_name,
@@ -518,16 +569,31 @@ export async function executeServerToolCall(params: {
       }
 
       if (target === "my_debts" || target === "both") {
-        const { data, error } = await supabase
-          .from("my_debts")
-          .select("id, creditor_name, phone, amount, description, date, due_date, status")
-          .eq("user_id", userId)
-          .order("created_at", { ascending: false });
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          creditor_name: string;
+          phone: string | null;
+          amount: number | string;
+          description: string;
+          date: string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("my_debts")
+              .select("id, creditor_name, phone, amount, description, date, due_date, status")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 5000 }
+        );
 
         if (error) {
-          response.myDebtsError = error.message;
+          response.myDebtsError = error;
         } else {
-          const list = (data || [])
+          const list = data
             .map((d) => ({
               id: d.id,
               creditorName: d.creditor_name,
@@ -559,31 +625,83 @@ export async function executeServerToolCall(params: {
       const thirtyDaysAgoIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
       const [prodRes, txRes, debtsRes, myDebtsRes] = await Promise.all([
-        supabase
-          .from("products")
-          .select("id, name, quantity, min_quantity, purchase_price, sale_price, unit")
-          .eq("user_id", userId),
-        supabase
-          .from("transactions")
-          .select("date, type, product_id, quantity, amount")
-          .eq("user_id", userId)
-          .gte("date", thirtyDaysAgoIso),
-        supabase
-          .from("debts")
-          .select("id, client_name, amount, due_date, status")
-          .eq("user_id", userId)
-          .eq("status", "pending"),
-        supabase
-          .from("my_debts")
-          .select("id, creditor_name, amount, due_date, status")
-          .eq("user_id", userId)
-          .eq("status", "pending"),
+        fetchAllRangePages<{
+          id: string;
+          name: string;
+          quantity: number | string;
+          min_quantity: number | string;
+          purchase_price: number | string;
+          sale_price: number | string;
+          unit: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("products")
+              .select("id, name, quantity, min_quantity, purchase_price, sale_price, unit")
+              .eq("user_id", userId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 10000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          date: string;
+          type: string;
+          product_id: string | null;
+          quantity: number | string | null;
+          amount: number | string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("transactions")
+              .select("id, date, type, product_id, quantity, amount")
+              .eq("user_id", userId)
+              .gte("date", thirtyDaysAgoIso)
+              .order("date", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 10000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          client_name: string;
+          amount: number | string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("debts")
+              .select("id, client_name, amount, due_date, status")
+              .eq("user_id", userId)
+              .eq("status", "pending")
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 5000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          creditor_name: string;
+          amount: number | string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("my_debts")
+              .select("id, creditor_name, amount, due_date, status")
+              .eq("user_id", userId)
+              .eq("status", "pending")
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 5000 }
+        ),
       ]);
 
-      const products = prodRes.data || [];
-      const recentTx = txRes.data || [];
-      const pendingDebts = debtsRes.data || [];
-      const pendingMyDebts = myDebtsRes.data || [];
+      const products = prodRes.data;
+      const recentTx = txRes.data;
+      const pendingDebts = debtsRes.data;
+      const pendingMyDebts = myDebtsRes.data;
 
       const outOfStock = products.filter((p) => Number(p.quantity) <= 0).map((p) => p.name);
       const lowStock = products
@@ -697,14 +815,29 @@ export async function executeServerToolCall(params: {
           "Lucro Unitário",
           "Valor Total (Venda)",
         ];
-        const { data, error } = await supabase
-          .from("products")
-          .select("sku, name, category, quantity, min_quantity, unit, purchase_price, sale_price")
-          .eq("user_id", userId)
-          .order("name", { ascending: true })
-          .limit(500);
-        if (error) return { success: false, error: error.message };
-        rows = (data || []).map((p) => {
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          sku: string;
+          name: string;
+          category: string;
+          quantity: number | string;
+          min_quantity: number | string;
+          unit: string;
+          purchase_price: number | string;
+          sale_price: number | string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("products")
+              .select("id, sku, name, category, quantity, min_quantity, unit, purchase_price, sale_price")
+              .eq("user_id", userId)
+              .order("name", { ascending: true })
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 5000 }
+        );
+        if (error) return { success: false, error };
+        rows = data.map((p) => {
           const qty = Number(p.quantity) || 0;
           const buy = Number(p.purchase_price) || 0;
           const sell = Number(p.sale_price) || 0;
@@ -724,19 +857,33 @@ export async function executeServerToolCall(params: {
       } else if (source === "sales" || source === "expenses" || source === "cashflow") {
         sheetName = source === "sales" ? "Vendas" : source === "expenses" ? "Despesas" : "Fluxo de Caixa";
         headers = ["Data", "Tipo", "Categoria", "Descrição", "Quantidade", "Pagamento", "Valor"];
-        let q = supabase
-          .from("transactions")
-          .select("date, type, category, description, quantity, payment_method, amount")
-          .eq("user_id", userId)
-          .order("date", { ascending: false })
-          .limit(500);
-        if (source === "sales") q = q.eq("type", "income");
-        if (source === "expenses") q = q.eq("type", "expense");
-        if (startDate) q = q.gte("date", startDate);
-        if (endDate) q = q.lte("date", endDate);
-        const { data, error } = await q;
-        if (error) return { success: false, error: error.message };
-        rows = (data || []).map((t) => [
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          date: string;
+          type: string;
+          category: string;
+          description: string;
+          quantity: number | string | null;
+          payment_method: string;
+          amount: number | string;
+        }>(
+          (from, to) => {
+            let q = supabase
+              .from("transactions")
+              .select("id, date, type, category, description, quantity, payment_method, amount")
+              .eq("user_id", userId)
+              .order("date", { ascending: false })
+              .order("id", { ascending: false });
+            if (source === "sales") q = q.eq("type", "income");
+            if (source === "expenses") q = q.eq("type", "expense");
+            if (startDate) q = q.gte("date", startDate);
+            if (endDate) q = q.lte("date", endDate);
+            return q.range(from, to);
+          },
+          { maxRows: 5000 }
+        );
+        if (error) return { success: false, error };
+        rows = data.map((t) => [
           String(t.date || "").slice(0, 10),
           t.type === "income" ? "Entrada" : "Despesa",
           String(t.category || "Geral"),
@@ -748,14 +895,28 @@ export async function executeServerToolCall(params: {
       } else if (source === "client_debts") {
         sheetName = "Dívidas a Receber";
         headers = ["Cliente", "Telefone", "Descrição", "Valor", "Estado", "Data", "Vencimento"];
-        const { data, error } = await supabase
-          .from("debts")
-          .select("client_name, phone, description, amount, status, date, due_date")
-          .eq("user_id", userId)
-          .order("date", { ascending: false })
-          .limit(500);
-        if (error) return { success: false, error: error.message };
-        rows = (data || []).map((d) => [
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          client_name: string;
+          phone: string | null;
+          description: string;
+          amount: number | string;
+          status: string;
+          date: string;
+          due_date: string | null;
+        }>(
+          (from, to) =>
+            supabase
+              .from("debts")
+              .select("id, client_name, phone, description, amount, status, date, due_date")
+              .eq("user_id", userId)
+              .order("date", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 5000 }
+        );
+        if (error) return { success: false, error };
+        rows = data.map((d) => [
           String(d.client_name || ""),
           String(d.phone || ""),
           String(d.description || ""),
@@ -767,14 +928,28 @@ export async function executeServerToolCall(params: {
       } else if (source === "my_debts") {
         sheetName = "Contas a Pagar";
         headers = ["Fornecedor", "Telefone", "Descrição", "Valor", "Estado", "Data", "Vencimento"];
-        const { data, error } = await supabase
-          .from("my_debts")
-          .select("creditor_name, phone, description, amount, status, date, due_date")
-          .eq("user_id", userId)
-          .order("date", { ascending: false })
-          .limit(500);
-        if (error) return { success: false, error: error.message };
-        rows = (data || []).map((d) => [
+        const { data, error } = await fetchAllRangePages<{
+          id: string;
+          creditor_name: string;
+          phone: string | null;
+          description: string;
+          amount: number | string;
+          status: string;
+          date: string;
+          due_date: string | null;
+        }>(
+          (from, to) =>
+            supabase
+              .from("my_debts")
+              .select("id, creditor_name, phone, description, amount, status, date, due_date")
+              .eq("user_id", userId)
+              .order("date", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 5000 }
+        );
+        if (error) return { success: false, error };
+        rows = data.map((d) => [
           String(d.creditor_name || ""),
           String(d.phone || ""),
           String(d.description || ""),

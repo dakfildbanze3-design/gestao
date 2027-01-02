@@ -2,6 +2,11 @@ import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 import { Product, Transaction, Debt, MyDebt, AiReportRecord } from '@/types/business';
 import { ChatSession, ChatMessage, LongTermMemory } from './memoryService';
 import { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
+import {
+  chunkArray,
+  fetchAllRangePages,
+  type PaginatedResult,
+} from './paginationHelpers';
 
 export interface UserProfile {
   id: string;
@@ -11,6 +16,8 @@ export interface UserProfile {
   email?: string | null;
   role?: 'owner' | 'admin' | string | null;
   status?: 'active' | 'suspended' | string | null;
+  suspended_reason?: string | null;
+  suspended_at?: string | null;
   plan?: 'free' | 'pro' | string | null;
   plan_expires_at?: string | null;
   updated_at?: string | null;
@@ -471,16 +478,74 @@ export const supabaseService = {
   },
 
   // PRODUCTS
-  async fetchProducts(): Promise<Product[] | null> {
+  async fetchProductsPage(
+    page = 1,
+    pageSize = 200
+  ): Promise<PaginatedResult<Product> | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
     const userId = await getAuthenticatedUserId();
+    if (!userId) return { items: [], total: 0, page: 1, pageSize, hasMore: false };
+
+    const safePage = Math.max(1, Math.floor(page));
+    const safeSize = Math.min(1000, Math.max(1, Math.floor(pageSize)));
+    const from = (safePage - 1) * safeSize;
+    const to = from + safeSize - 1;
+
+    try {
+      const { data, error, count } = await supabase
+        .from('products')
+        .select('*', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error || !data) return null;
+      const items = (data as ProductRow[]).map((p) => ({
+        id: p.id,
+        sku: p.sku,
+        name: p.name,
+        category: p.category,
+        quantity: Number(p.quantity),
+        minQuantity: Number(p.min_quantity),
+        purchasePrice: Number(p.purchase_price),
+        salePrice: Number(p.sale_price),
+        unit: p.unit,
+        description: p.description || '',
+        paymentMethod: p.payment_method || '',
+      }));
+      const total = count ?? from + items.length;
+      return {
+        items,
+        total,
+        page: safePage,
+        pageSize: safeSize,
+        hasMore: from + items.length < total,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchProducts(knownUserId?: string): Promise<Product[] | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = knownUserId || (await getAuthenticatedUserId());
     if (!userId) return []; // Not logged in -> no records
 
     try {
-      const { data, error } = await supabase.from('products').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-      if (error || !data) return null;
-      return (data as ProductRow[]).map((p) => ({
+      const { data, error } = await fetchAllRangePages<ProductRow>((from, to) =>
+        supabase
+          .from('products')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)
+      );
+      if (error) return null;
+      return data.map((p) => ({
         id: p.id,
         sku: p.sku,
         name: p.name,
@@ -552,16 +617,72 @@ export const supabaseService = {
   },
 
   // TRANSACTIONS
-  async fetchTransactions(): Promise<Transaction[] | null> {
+  async fetchTransactionsPage(
+    page = 1,
+    pageSize = 200
+  ): Promise<PaginatedResult<Transaction> | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
     const userId = await getAuthenticatedUserId();
+    if (!userId) return { items: [], total: 0, page: 1, pageSize, hasMore: false };
+
+    const safePage = Math.max(1, Math.floor(page));
+    const safeSize = Math.min(1000, Math.max(1, Math.floor(pageSize)));
+    const from = (safePage - 1) * safeSize;
+    const to = from + safeSize - 1;
+
+    try {
+      const { data, error, count } = await supabase
+        .from('transactions')
+        .select('*', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error || !data) return null;
+      const items = (data as TransactionRow[]).map((t) => ({
+        id: t.id,
+        date: t.date,
+        type: t.type,
+        category: t.category,
+        description: t.description,
+        amount: Number(t.amount),
+        paymentMethod: t.payment_method,
+        productId: t.product_id || undefined,
+        quantity: t.quantity ? Number(t.quantity) : undefined,
+      }));
+      const total = count ?? from + items.length;
+      return {
+        items,
+        total,
+        page: safePage,
+        pageSize: safeSize,
+        hasMore: from + items.length < total,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchTransactions(knownUserId?: string): Promise<Transaction[] | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = knownUserId || (await getAuthenticatedUserId());
     if (!userId) return [];
 
     try {
-      const { data, error } = await supabase.from('transactions').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-      if (error || !data) return null;
-      return (data as TransactionRow[]).map((t) => ({
+      const { data, error } = await fetchAllRangePages<TransactionRow>((from, to) =>
+        supabase
+          .from('transactions')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)
+      );
+      if (error) return null;
+      return data.map((t) => ({
         id: t.id,
         date: t.date,
         type: t.type,
@@ -617,16 +738,71 @@ export const supabaseService = {
   },
 
   // DEBTS
-  async fetchDebts(): Promise<Debt[] | null> {
+  async fetchDebtsPage(
+    page = 1,
+    pageSize = 200
+  ): Promise<PaginatedResult<Debt> | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
     const userId = await getAuthenticatedUserId();
+    if (!userId) return { items: [], total: 0, page: 1, pageSize, hasMore: false };
+
+    const safePage = Math.max(1, Math.floor(page));
+    const safeSize = Math.min(1000, Math.max(1, Math.floor(pageSize)));
+    const from = (safePage - 1) * safeSize;
+    const to = from + safeSize - 1;
+
+    try {
+      const { data, error, count } = await supabase
+        .from('debts')
+        .select('*', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error || !data) return null;
+      const items = (data as DebtRow[]).map((d) => ({
+        id: d.id,
+        clientName: d.client_name,
+        phone: d.phone,
+        amount: Number(d.amount),
+        description: d.description,
+        date: d.date,
+        status: d.status,
+        dueDate: d.due_date,
+      }));
+      const total = count ?? from + items.length;
+      return {
+        items,
+        total,
+        page: safePage,
+        pageSize: safeSize,
+        hasMore: from + items.length < total,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchDebts(knownUserId?: string): Promise<Debt[] | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = knownUserId || (await getAuthenticatedUserId());
     if (!userId) return [];
 
     try {
-      const { data, error } = await supabase.from('debts').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-      if (error || !data) return null;
-      return (data as DebtRow[]).map((d) => ({
+      const { data, error } = await fetchAllRangePages<DebtRow>((from, to) =>
+        supabase
+          .from('debts')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)
+      );
+      if (error) return null;
+      return data.map((d) => ({
         id: d.id,
         clientName: d.client_name,
         phone: d.phone,
@@ -680,16 +856,71 @@ export const supabaseService = {
   },
 
   // MY DEBTS
-  async fetchMyDebts(): Promise<MyDebt[] | null> {
+  async fetchMyDebtsPage(
+    page = 1,
+    pageSize = 200
+  ): Promise<PaginatedResult<MyDebt> | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
     const userId = await getAuthenticatedUserId();
+    if (!userId) return { items: [], total: 0, page: 1, pageSize, hasMore: false };
+
+    const safePage = Math.max(1, Math.floor(page));
+    const safeSize = Math.min(1000, Math.max(1, Math.floor(pageSize)));
+    const from = (safePage - 1) * safeSize;
+    const to = from + safeSize - 1;
+
+    try {
+      const { data, error, count } = await supabase
+        .from('my_debts')
+        .select('*', { count: 'exact' })
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to);
+
+      if (error || !data) return null;
+      const items = (data as MyDebtRow[]).map((d) => ({
+        id: d.id,
+        creditorName: d.creditor_name,
+        phone: d.phone,
+        amount: Number(d.amount),
+        description: d.description,
+        date: d.date,
+        status: d.status,
+        dueDate: d.due_date,
+      }));
+      const total = count ?? from + items.length;
+      return {
+        items,
+        total,
+        page: safePage,
+        pageSize: safeSize,
+        hasMore: from + items.length < total,
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchMyDebts(knownUserId?: string): Promise<MyDebt[] | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = knownUserId || (await getAuthenticatedUserId());
     if (!userId) return [];
 
     try {
-      const { data, error } = await supabase.from('my_debts').select('*').eq('user_id', userId).order('created_at', { ascending: false });
-      if (error || !data) return null;
-      return (data as MyDebtRow[]).map((d) => ({
+      const { data, error } = await fetchAllRangePages<MyDebtRow>((from, to) =>
+        supabase
+          .from('my_debts')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)
+      );
+      if (error) return null;
+      return data.map((d) => ({
         id: d.id,
         creditorName: d.creditor_name,
         phone: d.phone,
@@ -1088,10 +1319,10 @@ export const supabaseService = {
   },
 
   // STORE & BUSINESS SETTINGS
-  async fetchSettings(): Promise<{ storeName: string; currency: string; taxRate: number } | null> {
+  async fetchSettings(knownUserId?: string): Promise<{ storeName: string; currency: string; taxRate: number } | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
-    const userId = await getAuthenticatedUserId();
+    const userId = knownUserId || (await getAuthenticatedUserId());
     if (!userId) return null;
 
     try {
@@ -1177,10 +1408,12 @@ export const supabaseService = {
           payment_method: p.paymentMethod || null,
           updated_at: new Date().toISOString(),
         }));
-        const { error } = await supabase.from('products').upsert(productRows, { onConflict: 'id' });
-        if (error) {
-          console.error('[SUPABASE] Erro ao sincronizar produtos:', error.message);
-          return { success: false, message: `Erro ao sincronizar produtos: ${error.message}` };
+        for (const chunk of chunkArray(productRows, 500)) {
+          const { error } = await supabase.from('products').upsert(chunk, { onConflict: 'id' });
+          if (error) {
+            console.error('[SUPABASE] Erro ao sincronizar produtos:', error.message);
+            return { success: false, message: `Erro ao sincronizar produtos: ${error.message}` };
+          }
         }
       }
 
@@ -1197,10 +1430,12 @@ export const supabaseService = {
           product_id: t.productId || null,
           quantity: t.quantity && Number(t.quantity) > 0 ? Math.round(Number(t.quantity)) : null,
         }));
-        const { error } = await supabase.from('transactions').upsert(txRows, { onConflict: 'id' });
-        if (error) {
-          console.error('[SUPABASE] Erro ao sincronizar transações:', error.message);
-          return { success: false, message: `Erro ao sincronizar transações: ${error.message}` };
+        for (const chunk of chunkArray(txRows, 500)) {
+          const { error } = await supabase.from('transactions').upsert(chunk, { onConflict: 'id' });
+          if (error) {
+            console.error('[SUPABASE] Erro ao sincronizar transações:', error.message);
+            return { success: false, message: `Erro ao sincronizar transações: ${error.message}` };
+          }
         }
       }
 
@@ -1216,10 +1451,12 @@ export const supabaseService = {
           status: d.status === 'paid' ? 'paid' : 'pending',
           due_date: d.dueDate || null,
         }));
-        const { error } = await supabase.from('debts').upsert(debtRows, { onConflict: 'id' });
-        if (error) {
-          console.error('[SUPABASE] Erro ao sincronizar dívidas de clientes:', error.message);
-          return { success: false, message: `Erro ao sincronizar dívidas: ${error.message}` };
+        for (const chunk of chunkArray(debtRows, 500)) {
+          const { error } = await supabase.from('debts').upsert(chunk, { onConflict: 'id' });
+          if (error) {
+            console.error('[SUPABASE] Erro ao sincronizar dívidas de clientes:', error.message);
+            return { success: false, message: `Erro ao sincronizar dívidas: ${error.message}` };
+          }
         }
       }
 
@@ -1235,10 +1472,12 @@ export const supabaseService = {
           status: md.status === 'paid' ? 'paid' : 'pending',
           due_date: md.dueDate || null,
         }));
-        const { error } = await supabase.from('my_debts').upsert(myDebtRows, { onConflict: 'id' });
-        if (error) {
-          console.error('[SUPABASE] Erro ao sincronizar contas a pagar:', error.message);
-          return { success: false, message: `Erro ao sincronizar contas a pagar: ${error.message}` };
+        for (const chunk of chunkArray(myDebtRows, 500)) {
+          const { error } = await supabase.from('my_debts').upsert(chunk, { onConflict: 'id' });
+          if (error) {
+            console.error('[SUPABASE] Erro ao sincronizar contas a pagar:', error.message);
+            return { success: false, message: `Erro ao sincronizar contas a pagar: ${error.message}` };
+          }
         }
       }
 

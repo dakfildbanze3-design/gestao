@@ -1,26 +1,51 @@
 import type { Metadata, Viewport } from 'next';
-import { Radio_Canada_Big, Source_Serif_4, IBM_Plex_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import { AppWorkspaceShell } from '@/components/AppWorkspace';
 import './globals.css';
 
-const radioCanadaBig = Radio_Canada_Big({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const radioCanadaBig = localFont({
+  src: './fonts/radio-canada-big-latin.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-display',
   display: 'swap',
 });
 
-const sourceSerif4 = Source_Serif_4({
-  subsets: ['latin'],
-  weight: ['400', '500'],
-  style: ['normal', 'italic'],
+const sourceSerif4 = localFont({
+  src: [
+    {
+      path: './fonts/source-serif-4-latin-normal.woff2',
+      weight: '200 900',
+      style: 'normal',
+    },
+    {
+      path: './fonts/source-serif-4-latin-italic.woff2',
+      weight: '200 900',
+      style: 'italic',
+    },
+  ],
   variable: '--font-serif-editorial',
   display: 'swap',
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
+const ibmPlexMono = localFont({
+  src: [
+    {
+      path: './fonts/ibm-plex-mono-400.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: './fonts/ibm-plex-mono-500.woff2',
+      weight: '500',
+      style: 'normal',
+    },
+    {
+      path: './fonts/ibm-plex-mono-600.woff2',
+      weight: '600',
+      style: 'normal',
+    },
+  ],
   variable: '--font-mono-code',
   display: 'swap',
 });

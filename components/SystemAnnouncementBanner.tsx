@@ -6,8 +6,16 @@ import type { SystemAnnouncementRow } from '@/lib/adminTypes';
 
 const DISMISSED_KEY = 'gn_dismissed_announcements';
 
-export function SystemAnnouncementBanner() {
-  const [announcements, setAnnouncements] = useState<SystemAnnouncementRow[]>([]);
+interface SystemAnnouncementBannerProps {
+  prefetchedAnnouncements?: SystemAnnouncementRow[] | null;
+}
+
+export function SystemAnnouncementBanner({
+  prefetchedAnnouncements,
+}: SystemAnnouncementBannerProps = {}) {
+  const [announcements, setAnnouncements] = useState<SystemAnnouncementRow[]>(
+    Array.isArray(prefetchedAnnouncements) ? prefetchedAnnouncements : []
+  );
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -23,6 +31,11 @@ export function SystemAnnouncementBanner() {
       // ignore corrupted storage
     }
 
+    if (prefetchedAnnouncements !== undefined) {
+      setAnnouncements(Array.isArray(prefetchedAnnouncements) ? prefetchedAnnouncements : []);
+      return;
+    }
+
     let cancelled = false;
     fetch('/api/announcements')
       .then((res) => (res.ok ? res.json() : null))
@@ -36,7 +49,7 @@ export function SystemAnnouncementBanner() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [prefetchedAnnouncements]);
 
   const current = announcements.find((a) => !dismissedIds.includes(a.id));
   if (!current) return null;

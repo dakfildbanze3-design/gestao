@@ -214,28 +214,15 @@
 .onboard-item:nth-child(6) { animation-delay: 175ms; }
 
 /* Splash Screen — adaptive light/dark, zero layout shift */
-@keyframes splash-rise {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes splash-dot-wave {
   0%, 70%, 100% {
     opacity: 0.28;
-    transform: scale(0.86);
+    transform: scale(0.94);
   }
   35% {
     opacity: 1;
-    transform: scale(1.1);
+    transform: scale(1.03);
   }
-}
-
-.splash-enter {
-  animation: splash-rise 220ms ease-out both;
 }
 
 .splash-screen {
@@ -245,25 +232,14 @@
 
 .splash-screen .splash-dot {
   background-color: #0ea5e9;
-  animation: splash-dot-wave 1.35s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  opacity: 0.28;
+  transform: scale(0.94);
+  animation: splash-dot-wave 1.4s cubic-bezier(0.45, 0, 0.25, 1) infinite both;
   will-change: transform, opacity;
 }
 
 .splash-screen .splash-brand-footer {
   color: #0ea5e9;
-}
-
-.splash-screen.splash-dark {
-  background-color: #09090b;
-  color: #ffffff;
-}
-
-.splash-screen.splash-dark .splash-dot {
-  background-color: #38bdf8;
-}
-
-.splash-screen.splash-dark .splash-brand-footer {
-  color: #38bdf8;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -281,12 +257,40 @@
   }
 }
 
+.splash-screen.splash-dark,
+html.dark .splash-screen.splash-auto {
+  background-color: #09090b;
+  color: #ffffff;
+}
+
+.splash-screen.splash-dark .splash-dot,
+html.dark .splash-screen.splash-auto .splash-dot {
+  background-color: #38bdf8;
+}
+
+.splash-screen.splash-dark .splash-brand-footer,
+html.dark .splash-screen.splash-auto .splash-brand-footer {
+  color: #38bdf8;
+}
+
+html[data-theme="light"] .splash-screen.splash-auto {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .splash-screen.splash-auto .splash-dot {
+  background-color: #0ea5e9;
+}
+
+html[data-theme="light"] .splash-screen.splash-auto .splash-brand-footer {
+  color: #0ea5e9;
+}
+
 /* Smooth reduced-motion fallback: preserve opacity cues, remove spatial movement */
 @media (prefers-reduced-motion: reduce) {
   .modal-surface-enter,
   .banner-enter,
-  .onboard-item,
-  .splash-enter {
+  .onboard-item {
     animation: backdrop-fade-in 160ms ease both;
     animation-delay: 0ms;
   }

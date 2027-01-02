@@ -1,16 +1,5 @@
 import { supabaseService } from '@/lib/supabaseService';
 
-// Kept strictly in JS memory (never written to localStorage or sessionStorage)
-let cloudflareClearanceToken: string | null = null;
-
-export function setCloudflareClearanceToken(token: string | null): void {
-  cloudflareClearanceToken = token;
-}
-
-export function getCloudflareClearanceToken(): string | null {
-  return cloudflareClearanceToken;
-}
-
 export async function adminFetch<T>(
   url: string,
   init: RequestInit = {}
@@ -20,8 +9,6 @@ export async function adminFetch<T>(
   data?: T;
   error?: string;
   serviceRoleMissing?: boolean;
-  cloudflareRequired?: boolean;
-  cloudflareSetupNeeded?: boolean;
   pinRequired?: boolean;
 }> {
   const token = await supabaseService.getAccessToken();
@@ -36,9 +23,6 @@ export async function adminFetch<T>(
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
   headers.set('X-Requested-With', 'XMLHttpRequest');
-  if (cloudflareClearanceToken) {
-    headers.set('X-Admin-Cloudflare-Token', cloudflareClearanceToken);
-  }
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -59,8 +43,7 @@ export async function adminFetch<T>(
         status: res.status,
         error: typeof json.error === 'string' ? json.error : 'Não foi possível concluir a operação.',
         serviceRoleMissing: Boolean(json.serviceRoleMissing),
-        cloudflareRequired: Boolean(json.cloudflareRequired),
-        cloudflareSetupNeeded: Boolean(json.cloudflareSetupNeeded),
+        pinRequired: Boolean(json.pinRequired),
       };
     }
     return { ok: true, status: res.status, data: json as T };
@@ -79,9 +62,6 @@ export async function downloadAdminUsersCsv(queryString: string): Promise<boolea
     Authorization: `Bearer ${token}`,
     'X-Requested-With': 'XMLHttpRequest',
   });
-  if (cloudflareClearanceToken) {
-    headers.set('X-Admin-Cloudflare-Token', cloudflareClearanceToken);
-  }
   const res = await fetch(`/api/admin/users?${queryString}&format=csv`, {
     headers,
     cache: 'no-store',

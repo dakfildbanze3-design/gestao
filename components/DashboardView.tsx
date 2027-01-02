@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Product, Transaction, ViewTab } from '@/types/business';
+import { Debt, MyDebt, Product, Transaction, ViewTab } from '@/types/business';
 import { formatMZN, formatDate, pluralize, extractSaleMetaFromTransaction } from '@/lib/utils';
 import { WeeklyCashChart } from '@/components/WeeklyCashChart';
 import {
@@ -12,11 +12,15 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   ChevronRight,
+  Users,
+  Building2,
 } from 'lucide-react';
 
 interface DashboardViewProps {
   products: Product[];
   transactions: Transaction[];
+  debts?: Debt[];
+  myDebts?: MyDebt[];
   currency?: string;
   setActiveTab: (tab: ViewTab) => void;
   onOpenProductDetail?: (product: Product) => void;
@@ -25,6 +29,8 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   products,
   transactions,
+  debts = [],
+  myDebts = [],
   currency,
   setActiveTab,
   onOpenProductDetail,
@@ -39,6 +45,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .reduce((acc, t) => acc + t.amount, 0);
 
   const netBalance = totalIncome - totalExpense;
+
+  // Debts calculations
+  const pendingReceivables = debts.filter((d) => d.status === 'pending');
+  const totalReceivable = pendingReceivables.reduce((acc, d) => acc + d.amount, 0);
+
+  const pendingPayables = myDebts.filter((d) => d.status === 'pending');
+  const totalPayable = pendingPayables.reduce((acc, d) => acc + d.amount, 0);
 
   // Inventory calculations
   const totalStockQuantity = products.reduce((acc, p) => acc + p.quantity, 0);
@@ -79,6 +92,53 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xl font-bold tracking-[-0.02em] tabular-nums break-words">{formatMZN(value, currency)}</span>
           </button>
         ))}
+      </div>
+
+      {/* Resumo de Dívidas (A Receber e A Pagar) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('debts')}
+          className="pressable text-left rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 flex items-center justify-between gap-3 hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-400">
+              <Users className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="truncate">Dívidas (A Receber)</span>
+            </span>
+            <span className="text-xl font-bold tracking-[-0.02em] tabular-nums text-gray-900 dark:text-white break-words">
+              {formatMZN(totalReceivable, currency)}
+            </span>
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+              {pendingReceivables.length > 0
+                ? `${pendingReceivables.length} ${pluralize(pendingReceivables.length, 'pendente', 'pendentes')}`
+                : 'Nenhuma dívida pendente'}
+            </span>
+          </div>
+          <ChevronRight className="w-4 h-4 shrink-0 text-gray-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('mydebts')}
+          className="pressable text-left rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 flex items-center justify-between gap-3 hover:border-blue-400 dark:hover:border-blue-500 transition-colors"
+        >
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-400">
+              <Building2 className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span className="truncate">Minhas Dívidas (A Pagar)</span>
+            </span>
+            <span className="text-xl font-bold tracking-[-0.02em] tabular-nums text-gray-900 dark:text-white break-words">
+              {formatMZN(totalPayable, currency)}
+            </span>
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+              {pendingPayables.length > 0
+                ? `${pendingPayables.length} ${pluralize(pendingPayables.length, 'pendente', 'pendentes')}`
+                : 'Nenhuma conta pendente'}
+            </span>
+          </div>
+          <ChevronRight className="w-4 h-4 shrink-0 text-gray-400" />
+        </button>
       </div>
 
       {/* Gráfico semanal simples (Entrou vs. Saiu de Segunda a Domingo) */}

@@ -17,7 +17,6 @@ import {
   X,
   ArrowLeft,
   ShieldAlert,
-  ShieldCheck,
   KeyRound,
   RefreshCw,
 } from 'lucide-react';
@@ -27,8 +26,7 @@ import { FeedbackHost, notify } from '@/components/Feedback';
 import { supabaseService } from '@/lib/supabaseService';
 import { ROUTES } from '@/lib/routes';
 import type { AdminOverviewData } from '@/lib/adminTypes';
-import { adminFetch, setCloudflareClearanceToken } from './adminApiClient';
-import { CloudflareGate } from './CloudflareGate';
+import { adminFetch } from './adminApiClient';
 import { AdminPinGate } from './AdminPinGate';
 import { AdminOverviewTab } from './AdminOverviewTab';
 import { AdminUsersTab } from './AdminUsersTab';
@@ -61,14 +59,9 @@ export function AdminDashboard() {
     | 'forbidden'
     | 'unauthenticated'
     | 'setup_needed'
-    | 'cloudflare_setup_needed'
-    | 'cloudflare_access_blocked'
-    | 'cloudflare_challenge'
     | 'pin_challenge'
   >('loading');
   const [accessMessage, setAccessMessage] = useState('');
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
-  const [cloudflareMode, setCloudflareMode] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -220,43 +213,6 @@ export function AdminDashboard() {
       <AdminPinGate
         isDarkMode={isDarkMode}
         onVerified={() => void verifyAccess()}
-      />
-    );
-  }
-
-  if (accessState === 'cloudflare_setup_needed') {
-    return (
-      <CloudflareGate
-        mode="setup_needed"
-        isDarkMode={isDarkMode}
-        message={accessMessage}
-        onVerified={() => void verifyAccess()}
-        onRetry={() => void verifyAccess()}
-      />
-    );
-  }
-
-  if (accessState === 'cloudflare_access_blocked') {
-    return (
-      <CloudflareGate
-        mode="access_blocked"
-        isDarkMode={isDarkMode}
-        message={accessMessage}
-        onVerified={() => void verifyAccess()}
-        onRetry={() => void verifyAccess()}
-      />
-    );
-  }
-
-  if (accessState === 'cloudflare_challenge') {
-    return (
-      <CloudflareGate
-        mode="challenge"
-        isDarkMode={isDarkMode}
-        siteKey={turnstileSiteKey}
-        message={accessMessage}
-        onVerified={() => void loadOverview()}
-        onRetry={() => void verifyAccess()}
       />
     );
   }
@@ -444,16 +400,6 @@ export function AdminDashboard() {
             >
               {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-
-            {cloudflareMode && cloudflareMode !== 'unconfigured' && (
-              <div
-                className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400"
-                title="Acesso verificado via Cloudflare"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span className="text-[11px] font-semibold">Cloudflare</span>
-              </div>
-            )}
 
             <div className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-[#11141A]">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />

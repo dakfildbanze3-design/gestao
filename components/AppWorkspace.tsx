@@ -1,37 +1,27 @@
 'use client';
 
 import React, { Suspense, useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { notify, FeedbackHost } from '@/components/Feedback';
 import { ActionUndoPayload, Product, Transaction, Debt, MyDebt, ViewTab } from '@/types/business';
+import type { SystemAnnouncementRow } from '@/lib/adminTypes';
 import { supabaseService } from '@/lib/supabaseService';
 import { generateId } from '@/lib/utils';
 import { User } from '@supabase/supabase-js';
 import { SidebarNav } from '@/components/SidebarNav';
 import { RestockAlertsBanner } from '@/components/RestockAlertsBanner';
 import { DashboardView } from '@/components/DashboardView';
-import { InventoryView } from '@/components/InventoryView';
-import { CashFlowView } from '@/components/CashFlowView';
-import { ExpensesView } from '@/components/ExpensesView';
-import { ReportsView } from '@/components/ReportsView';
-import { DebtsView } from '@/components/DebtsView';
-import { MyDebtsView } from '@/components/MyDebtsView';
-import { SettingsView } from '@/components/SettingsView';
-import { MenuDrawer } from '@/components/MenuDrawer';
 import { PwaInstallBanner } from '@/components/PwaInstallBanner';
-import { QuickSaleModal } from '@/components/QuickSaleModal';
-import { RestockModal } from '@/components/RestockModal';
-import { UpgradeModal } from '@/components/UpgradeModal';
-import { AddProductModal } from '@/components/AddProductModal';
-import { FeedbackModal } from '@/components/FeedbackModal';
-import { ProductDetailModal } from '@/components/ProductDetailModal';
-import { LegalModal } from '@/components/LegalModal';
-import { ChatView } from '@/components/ChatView';
-import { AuthView } from '@/components/AuthView';
-import { OnboardingScreen, OnboardingResult } from '@/components/OnboardingScreen';
 import { SplashScreen } from '@/components/SplashScreen';
 import { SystemAnnouncementBanner } from '@/components/SystemAnnouncementBanner';
+import {
+  AccountSuspendedNotice,
+  WorkspaceBootSkeleton,
+  WorkspaceLoadErrorCard,
+} from '@/components/WorkspaceBootSkeleton';
+import type { OnboardingResult } from '@/components/OnboardingScreen';
 import {
   executeAction,
   executeActionBatch,
@@ -40,49 +30,127 @@ import {
   ActionCommand,
   ActionResult,
 } from '@/lib/actionExecutor';
-import { ROUTES, getRouteForTab, resolveRoute } from '@/lib/routes';
+import { ROUTES, AppScreenKind, getRouteForTab, resolveRoute } from '@/lib/routes';
+import {
+  AUTH_FALLBACK_TIMEOUT_MS,
+  CloudDataStatus,
+  evaluateCloudHydrationOutcome,
+  sanitizeNextRoute,
+  shouldRedirectAuthenticatedFromAuth,
+} from '@/lib/initHelpers';
 import { Moon, Sun } from 'lucide-react';
 
-function sanitizeNextRoute(nextParam: string | null): string {
-  if (!nextParam || !nextParam.startsWith('/')) return ROUTES.dashboard;
-  if (nextParam === ROUTES.admin) return ROUTES.admin;
-  const resolved = resolveRoute(nextParam);
-  if (resolved && (resolved.type === 'workspace' || resolved.type === 'plans')) {
-    return nextParam;
-  }
-  return ROUTES.dashboard;
-}
+// Code-split onboarding, auth, legal, secondary ERP views, and modals so each route downloads only what it needs.
+const OnboardingScreen = dynamic(
+  () => import('@/components/OnboardingScreen').then((m) => m.OnboardingScreen),
+  { loading: () => <SplashScreen /> }
+);
+const AuthView = dynamic(
+  () => import('@/components/AuthView').then((m) => m.AuthView),
+  { loading: () => <SplashScreen /> }
+);
+const LegalModal = dynamic(
+  () => import('@/components/LegalModal').then((m) => m.LegalModal),
+  { ssr: false }
+);
+const MenuDrawer = dynamic(
+  () => import('@/components/MenuDrawer').then((m) => m.MenuDrawer),
+  { ssr: false }
+);
+const InventoryView = dynamic(
+  () => import('@/components/InventoryView').then((m) => m.InventoryView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const CashFlowView = dynamic(
+  () => import('@/components/CashFlowView').then((m) => m.CashFlowView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const ExpensesView = dynamic(
+  () => import('@/components/ExpensesView').then((m) => m.ExpensesView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const ReportsView = dynamic(
+  () => import('@/components/ReportsView').then((m) => m.ReportsView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const DebtsView = dynamic(
+  () => import('@/components/DebtsView').then((m) => m.DebtsView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const MyDebtsView = dynamic(
+  () => import('@/components/MyDebtsView').then((m) => m.MyDebtsView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const SettingsView = dynamic(
+  () => import('@/components/SettingsView').then((m) => m.SettingsView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const ChatView = dynamic(
+  () => import('@/components/ChatView').then((m) => m.ChatView),
+  { ssr: false, loading: () => <WorkspaceBootSkeleton /> }
+);
+const QuickSaleModal = dynamic(
+  () => import('@/components/QuickSaleModal').then((m) => m.QuickSaleModal),
+  { ssr: false }
+);
+const RestockModal = dynamic(
+  () => import('@/components/RestockModal').then((m) => m.RestockModal),
+  { ssr: false }
+);
+const UpgradeModal = dynamic(
+  () => import('@/components/UpgradeModal').then((m) => m.UpgradeModal),
+  { ssr: false }
+);
+const AddProductModal = dynamic(
+  () => import('@/components/AddProductModal').then((m) => m.AddProductModal),
+  { ssr: false }
+);
+const FeedbackModal = dynamic(
+  () => import('@/components/FeedbackModal').then((m) => m.FeedbackModal),
+  { ssr: false }
+);
+const ProductDetailModal = dynamic(
+  () => import('@/components/ProductDetailModal').then((m) => m.ProductDetailModal),
+  { ssr: false }
+);
 
-function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
+function AppWorkspaceActive({
+  routeInfo,
+}: {
+  routeInfo: AppScreenKind;
+}) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const routeInfo = resolveRoute(pathname);
   const lastWorkspaceTabRef = useRef<ViewTab>('dashboard');
+  const routeTypeRef = useRef<AppScreenKind['type']>(routeInfo.type);
+  routeTypeRef.current = routeInfo.type;
 
   const currentTab: ViewTab =
-    routeInfo?.type === 'workspace' && routeInfo.tab !== 'quicksale'
+    routeInfo.type === 'workspace' && routeInfo.tab !== 'quicksale'
       ? routeInfo.tab
       : lastWorkspaceTabRef.current;
 
   useEffect(() => {
-    if (routeInfo?.type === 'workspace' && routeInfo.tab !== 'quicksale') {
+    if (routeInfo.type === 'workspace' && routeInfo.tab !== 'quicksale') {
       lastWorkspaceTabRef.current = routeInfo.tab;
     }
   }, [routeInfo]);
 
   const [isDarkMode, setIsDarkMode] = useState(false);
+  const [hasLoadedTheme, setHasLoadedTheme] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [isRecoveryFlow, setIsRecoveryFlow] = useState(false);
+  const [dataStatus, setDataStatus] = useState<CloudDataStatus>('idle');
+  const [suspendedAccount, setSuspendedAccount] = useState<{ reason?: string } | null>(null);
+  const [prefetchedAnnouncements, setPrefetchedAnnouncements] = useState<SystemAnnouncementRow[] | null>(null);
   const [initialStorePrefs, setInitialStorePrefs] = useState({
     storeName: '',
     currency: 'MT (Meticais)',
     taxRate: 0,
   });
-
-  const [hasLoadedTheme, setHasLoadedTheme] = useState(false);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -115,8 +183,10 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     }
   }, [searchParams]);
 
-  const isReloadingRef = useRef<boolean>(false);
+  const pendingReloadRef = useRef<{ userId: string; promise: Promise<void> } | null>(null);
   const lastLoadedUserIdRef = useRef<string | null>(null);
+  const dataStatusRef = useRef<CloudDataStatus>('idle');
+  dataStatusRef.current = dataStatus;
 
   const navigateToTab = useCallback(
     (tab: ViewTab) => {
@@ -144,6 +214,118 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
   const [myDebts, setMyDebts] = useState<MyDebt[]>([]);
   const [isMenuDrawerOpen, setIsMenuDrawerOpen] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+
+  const reloadUserDataFromDatabase = useCallback(
+    async (targetUser?: User | null, options?: { force?: boolean }) => {
+      if (!supabaseService.isReady()) return;
+
+      const currentUser =
+        targetUser !== undefined ? targetUser : await supabaseService.getCurrentUser();
+      if (!currentUser?.id) return;
+
+      if (
+        !options?.force &&
+        lastLoadedUserIdRef.current === currentUser.id &&
+        dataStatusRef.current === 'ready'
+      ) {
+        return;
+      }
+
+      if (pendingReloadRef.current?.userId === currentUser.id) {
+        return pendingReloadRef.current.promise;
+      }
+
+      const run = (async () => {
+        setDataStatus('loading');
+        try {
+          const [
+            profile,
+            spProducts,
+            spTx,
+            spDebts,
+            spMyDebts,
+            spSettings,
+            announcementsRes,
+          ] = await Promise.all([
+            supabaseService.getProfile(currentUser.id).catch(() => null),
+            supabaseService.fetchProducts(currentUser.id).catch(() => null),
+            supabaseService.fetchTransactions(currentUser.id).catch(() => null),
+            supabaseService.fetchDebts(currentUser.id).catch(() => null),
+            supabaseService.fetchMyDebts(currentUser.id).catch(() => null),
+            supabaseService.fetchSettings(currentUser.id).catch(() => null),
+            fetch('/api/announcements')
+              .then((res) => (res.ok ? res.json() : null))
+              .catch(() => null),
+          ]);
+
+          if (profile?.status === 'suspended') {
+            setSuspendedAccount({
+              reason: profile.suspended_reason || undefined,
+            });
+            setProducts([]);
+            setTransactions([]);
+            setDebts([]);
+            setMyDebts([]);
+            lastLoadedUserIdRef.current = currentUser.id;
+            setDataStatus('ready');
+            return;
+          }
+
+          setSuspendedAccount(null);
+
+          if (announcementsRes && Array.isArray(announcementsRes.announcements)) {
+            setPrefetchedAnnouncements(announcementsRes.announcements);
+          } else {
+            setPrefetchedAnnouncements([]);
+          }
+
+          const outcome = evaluateCloudHydrationOutcome({
+            productsOk: spProducts !== null,
+            transactionsOk: spTx !== null,
+            debtsOk: spDebts !== null,
+            myDebtsOk: spMyDebts !== null,
+            settingsOk: true,
+          });
+
+          if (spProducts !== null) setProducts(spProducts);
+          if (spTx !== null) setTransactions(spTx);
+          if (spDebts !== null) setDebts(spDebts);
+          if (spMyDebts !== null) setMyDebts(spMyDebts);
+
+          if (spSettings) {
+            setInitialStorePrefs(spSettings);
+            if (typeof window !== 'undefined') {
+              if (spSettings.storeName) localStorage.setItem('business_store_name', spSettings.storeName);
+              if (spSettings.currency) localStorage.setItem('business_currency', spSettings.currency);
+              if (spSettings.taxRate !== undefined) {
+                localStorage.setItem('business_tax_rate', String(spSettings.taxRate));
+              }
+            }
+          }
+
+          if (outcome === 'ready') {
+            lastLoadedUserIdRef.current = currentUser.id;
+            setDataStatus('ready');
+          } else {
+            lastLoadedUserIdRef.current = null;
+            setDataStatus('error');
+          }
+        } catch (err) {
+          console.error('Error reloading user data:', err);
+          lastLoadedUserIdRef.current = null;
+          setDataStatus('error');
+        } finally {
+          if (pendingReloadRef.current?.userId === currentUser.id) {
+            pendingReloadRef.current = null;
+          }
+        }
+      })();
+
+      pendingReloadRef.current = { userId: currentUser.id, promise: run };
+      return run;
+    },
+    []
+  );
 
   const handleCompleteOnboarding = async (result: OnboardingResult) => {
     if (typeof window !== 'undefined') {
@@ -192,48 +374,6 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const reloadUserDataFromDatabase = async (targetUser?: User | null) => {
-    try {
-      if (supabaseService.isReady()) {
-        const currentUser = targetUser !== undefined ? targetUser : await supabaseService.getCurrentUser();
-        if (currentUser && currentUser.id) {
-          if (isReloadingRef.current || lastLoadedUserIdRef.current === currentUser.id) {
-            return;
-          }
-          isReloadingRef.current = true;
-
-          const [spProducts, spTx, spDebts, spMyDebts, spSettings] = await Promise.all([
-            supabaseService.fetchProducts().catch(() => null),
-            supabaseService.fetchTransactions().catch(() => null),
-            supabaseService.fetchDebts().catch(() => null),
-            supabaseService.fetchMyDebts().catch(() => null),
-            supabaseService.fetchSettings().catch(() => null),
-          ]);
-
-          if (spProducts !== null) setProducts(spProducts);
-          if (spTx !== null) setTransactions(spTx);
-          if (spDebts !== null) setDebts(spDebts);
-          if (spMyDebts !== null) setMyDebts(spMyDebts);
-
-          if (spSettings) {
-            setInitialStorePrefs(spSettings);
-            if (typeof window !== 'undefined') {
-              if (spSettings.storeName) localStorage.setItem('business_store_name', spSettings.storeName);
-              if (spSettings.currency) localStorage.setItem('business_currency', spSettings.currency);
-              if (spSettings.taxRate !== undefined) localStorage.setItem('business_tax_rate', String(spSettings.taxRate));
-            }
-          }
-
-          lastLoadedUserIdRef.current = currentUser.id;
-        }
-      }
-    } catch (err) {
-      console.error('Error reloading user data:', err);
-    } finally {
-      isReloadingRef.current = false;
-    }
-  };
-
   const handleLoginSuccess = async () => {
     if (supabaseService.isReady()) {
       const currentUser = await supabaseService.getCurrentUser();
@@ -248,9 +388,10 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
             })
             .catch(() => null);
         } else {
-          const businessFromMeta = typeof currentUser.user_metadata?.business_name === 'string'
-            ? currentUser.user_metadata.business_name.trim()
-            : '';
+          const businessFromMeta =
+            typeof currentUser.user_metadata?.business_name === 'string'
+              ? currentUser.user_metadata.business_name.trim()
+              : '';
           if (businessFromMeta) {
             setInitialStorePrefs((prev) => ({ ...prev, storeName: businessFromMeta }));
           }
@@ -269,7 +410,11 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setTransactions([]);
     setDebts([]);
     setMyDebts([]);
+    setSuspendedAccount(null);
+    setPrefetchedAnnouncements(null);
+    setDataStatus('idle');
     lastLoadedUserIdRef.current = null;
+    pendingReloadRef.current = null;
     router.push(ROUTES.login);
   };
 
@@ -288,7 +433,7 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
         if (mounted) {
           setAuthLoading(false);
         }
-      }, 3000);
+      }, AUTH_FALLBACK_TIMEOUT_MS);
 
       const sub = supabaseService.onAuthStateChange((event, session) => {
         clearTimeout(fallbackTimer);
@@ -300,15 +445,24 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
           setIsRecoveryFlow(true);
           setAuthLoading(false);
           router.replace(`${ROUTES.login}?recovery=1`);
-        } else if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        } else if (
+          event === 'INITIAL_SESSION' ||
+          event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
+          event === 'USER_UPDATED'
+        ) {
           if (newUser) {
             setUser(newUser);
-            if (lastLoadedUserIdRef.current !== newUser.id) {
-              reloadUserDataFromDatabase(newUser);
+            const activeType = routeTypeRef.current;
+            const shouldHydrateNow =
+              activeType === 'workspace' || activeType === 'plans' || activeType === 'auth';
+            if (shouldHydrateNow && lastLoadedUserIdRef.current !== newUser.id) {
+              void reloadUserDataFromDatabase(newUser);
             }
             setAuthLoading(false);
           } else if (event === 'INITIAL_SESSION' && !newUser) {
             setUser(null);
+            setDataStatus('idle');
             setAuthLoading(false);
           }
         } else if (event === 'SIGNED_OUT') {
@@ -318,8 +472,12 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
           setTransactions([]);
           setDebts([]);
           setMyDebts([]);
+          setSuspendedAccount(null);
+          setPrefetchedAnnouncements(null);
+          setDataStatus('idle');
           setAuthLoading(false);
           lastLoadedUserIdRef.current = null;
+          pendingReloadRef.current = null;
         }
       });
 
@@ -331,14 +489,43 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
         }
       };
     }
-  }, [router]);
+  }, [router, reloadUserDataFromDatabase]);
 
-  const isProtectedRoute = routeInfo?.type === 'workspace' || routeInfo?.type === 'plans';
+  const isProtectedRoute = routeInfo.type === 'workspace' || routeInfo.type === 'plans';
+  const isAuthRoute = routeInfo.type === 'auth';
+
+  // Ensure cloud hydration triggers if an already signed-in user navigates from / or /termos into the workspace
+  useEffect(() => {
+    if (
+      isProtectedRoute &&
+      !authLoading &&
+      user &&
+      lastLoadedUserIdRef.current !== user.id &&
+      dataStatus === 'idle'
+    ) {
+      void reloadUserDataFromDatabase(user);
+    }
+  }, [isProtectedRoute, authLoading, user, dataStatus, reloadUserDataFromDatabase]);
+
   useEffect(() => {
     if (isProtectedRoute && !authLoading && !user) {
       router.replace(`${ROUTES.login}?next=${encodeURIComponent(pathname || ROUTES.dashboard)}`);
     }
   }, [isProtectedRoute, authLoading, user, pathname, router]);
+
+  const shouldRedirectFromAuth = shouldRedirectAuthenticatedFromAuth({
+    routeType: routeInfo.type,
+    isAuthenticated: Boolean(user),
+    authLoading,
+    isRecoveryFlow,
+  });
+
+  useEffect(() => {
+    if (shouldRedirectFromAuth) {
+      const destination = sanitizeNextRoute(searchParams?.get('next') ?? null);
+      router.replace(destination);
+    }
+  }, [shouldRedirectFromAuth, searchParams, router]);
 
   const handleToggleDarkMode = () => {
     const nextMode = !isDarkMode;
@@ -356,8 +543,8 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
 
-  const isQuickSaleRoute = routeInfo?.type === 'workspace' && routeInfo.tab === 'quicksale';
-  const isPlansRoute = routeInfo?.type === 'plans';
+  const isQuickSaleRoute = routeInfo.type === 'workspace' && routeInfo.tab === 'quicksale';
+  const isPlansRoute = routeInfo.type === 'plans';
 
   const closeQuickSale = () => {
     setQuickSaleInitialProductId(undefined);
@@ -404,7 +591,12 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setProducts((prev) => prev.filter((p) => p.id !== id));
   };
 
-  const handleAdjustStock = async (id: string, delta: number, isSale = false, customPaymentMethod?: string): Promise<boolean> => {
+  const handleAdjustStock = async (
+    id: string,
+    delta: number,
+    isSale = false,
+    customPaymentMethod?: string
+  ): Promise<boolean> => {
     if (!ensureAuthenticated()) return false;
     const targetProduct = products.find((p) => p.id === id);
     if (!targetProduct) return false;
@@ -636,7 +828,12 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       const keysToClear: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('gestao_ai_') || k === 'business_linked_sheet_url' || k === 'business_last_backup_time')) {
+        if (
+          k &&
+          (k.startsWith('gestao_ai_') ||
+            k === 'business_linked_sheet_url' ||
+            k === 'business_last_backup_time')
+        ) {
           keysToClear.push(k);
         }
       }
@@ -675,9 +872,13 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const unitPrice = customUnitPrice !== undefined && customUnitPrice > 0 ? customUnitPrice : targetProduct.salePrice;
+    const unitPrice =
+      customUnitPrice !== undefined && customUnitPrice > 0
+        ? customUnitPrice
+        : targetProduct.salePrice;
     const subtotal = unitPrice * quantitySold;
-    const taxMultiplier = includeTax && initialStorePrefs.taxRate > 0 ? 1 + initialStorePrefs.taxRate / 100 : 1;
+    const taxMultiplier =
+      includeTax && initialStorePrefs.taxRate > 0 ? 1 + initialStorePrefs.taxRate / 100 : 1;
     const saleAmount = Number((subtotal * taxMultiplier).toFixed(2));
 
     const newTx: Transaction = {
@@ -685,7 +886,9 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       date: customDate || new Date().toISOString(),
       type: 'income',
       category: customCategory || targetProduct.category || 'Venda de Produtos',
-      description: `Venda Rápida: ${quantitySold}x ${targetProduct.name}${includeTax && initialStorePrefs.taxRate > 0 ? ` (c/ IVA ${initialStorePrefs.taxRate}%)` : ''}`,
+      description: `Venda Rápida: ${quantitySold}x ${targetProduct.name}${
+        includeTax && initialStorePrefs.taxRate > 0 ? ` (c/ IVA ${initialStorePrefs.taxRate}%)` : ''
+      }`,
       amount: saleAmount,
       paymentMethod,
       productId: targetProduct.id,
@@ -759,7 +962,9 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     setIsRestockOpen(true);
   };
 
-  const handleExecuteAIAction = async (rawAction: unknown): Promise<{ success: boolean; message: string; actionType: string }> => {
+  const handleExecuteAIAction = async (
+    rawAction: unknown
+  ): Promise<{ success: boolean; message: string; actionType: string }> => {
     if (!rawAction || typeof rawAction !== 'object') {
       return { success: false, actionType: 'DESCONHECIDO', message: 'Nenhuma ação foi especificada.' };
     }
@@ -799,7 +1004,9 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
       (a): a is ActionCommand => Boolean(a && typeof a === 'object')
     );
     if (validCommands.length === 0) {
-      return [{ success: false, actionType: 'DESCONHECIDO', error: 'Nenhuma ação válida foi especificada.' }];
+      return [
+        { success: false, actionType: 'DESCONHECIDO', error: 'Nenhuma ação válida foi especificada.' },
+      ];
     }
 
     const results = await executeActionBatch(
@@ -855,17 +1062,27 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  if (!routeInfo) {
-    return <>{children}</>;
-  }
-
-  if (isProtectedRoute && (authLoading || !user)) {
+  if (
+    (isProtectedRoute && (authLoading || !user)) ||
+    (isAuthRoute && (authLoading || shouldRedirectFromAuth))
+  ) {
     return (
       <SplashScreen isDarkMode={hasLoadedTheme ? isDarkMode : undefined}>
         <FeedbackHost />
       </SplashScreen>
     );
   }
+
+  if (isProtectedRoute && suspendedAccount) {
+    return (
+      <>
+        <FeedbackHost />
+        <AccountSuspendedNotice reason={suspendedAccount.reason} onSignOut={handleSignOut} />
+      </>
+    );
+  }
+
+  const isCloudDataReady = dataStatus === 'ready';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -953,10 +1170,10 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
             className={`w-full flex flex-col transition-colors duration-200 ${
-              currentTab === 'chat' ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden'
-            } ${
-              isDarkMode ? 'dark bg-zinc-950 text-gray-100' : 'bg-gray-50 text-gray-900'
-            }`}
+              currentTab === 'chat'
+                ? 'h-[100dvh] overflow-hidden'
+                : 'min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden'
+            } ${isDarkMode ? 'dark bg-zinc-950 text-gray-100' : 'bg-gray-50 text-gray-900'}`}
           >
             <main
               className={`flex-1 w-full flex flex-col lg:flex-row ${
@@ -999,10 +1216,14 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                     : 'gap-2.5 lg:h-full lg:overflow-y-auto overscroll-contain'
                 }`}
               >
-                {currentTab !== 'chat' && <SystemAnnouncementBanner />}
-                {currentTab !== 'chat' && <PwaInstallBanner isDarkMode={isDarkMode} />}
+                {currentTab !== 'chat' && isCloudDataReady && (
+                  <SystemAnnouncementBanner prefetchedAnnouncements={prefetchedAnnouncements} />
+                )}
+                {currentTab !== 'chat' && isCloudDataReady && (
+                  <PwaInstallBanner isDarkMode={isDarkMode} />
+                )}
 
-                {currentTab === 'dashboard' && (
+                {currentTab === 'dashboard' && isCloudDataReady && (
                   <RestockAlertsBanner
                     lowStockProducts={lowStockProducts}
                     onOpenRestockModal={handleOpenRestockBatch}
@@ -1010,179 +1231,202 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                   />
                 )}
 
-                <div className={`flex flex-col ${currentTab === 'chat' ? 'flex-1 h-full min-h-0 gap-0' : 'gap-2.5'}`}>
-                  {currentTab === 'dashboard' && (
-                    <DashboardView
-                      products={products}
-                      transactions={transactions}
-                      setActiveTab={navigateToTab}
-                      currency={initialStorePrefs.currency}
-                      onOpenProductDetail={(prod) => {
-                        setDetailProduct(prod);
-                        setIsDetailModalOpen(true);
-                      }}
+                <div
+                  className={`flex flex-col ${
+                    currentTab === 'chat' ? 'flex-1 h-full min-h-0 gap-0' : 'gap-2.5'
+                  }`}
+                >
+                  {dataStatus === 'error' ? (
+                    <WorkspaceLoadErrorCard
+                      onRetry={() => void reloadUserDataFromDatabase(user, { force: true })}
+                      onSignOut={handleSignOut}
                     />
-                  )}
+                  ) : !isCloudDataReady ? (
+                    <WorkspaceBootSkeleton />
+                  ) : (
+                    <>
+                      {currentTab === 'dashboard' && (
+                        <DashboardView
+                          products={products}
+                          transactions={transactions}
+                          debts={debts}
+                          myDebts={myDebts}
+                          setActiveTab={navigateToTab}
+                          currency={initialStorePrefs.currency}
+                          onOpenProductDetail={(prod) => {
+                            setDetailProduct(prod);
+                            setIsDetailModalOpen(true);
+                          }}
+                        />
+                      )}
 
-                  {currentTab === 'inventory' && (
-                    <InventoryView
-                      products={products}
-                      transactions={transactions}
-                      currency={initialStorePrefs.currency}
-                      onAddProduct={handleAddProduct}
-                      onUpdateProduct={handleUpdateProduct}
-                      onDeleteProduct={handleDeleteProduct}
-                      onAdjustStock={handleAdjustStock}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      highlightedItemId={highlightedItemId}
-                      onOpenProductDetail={(prod) => {
-                        setDetailProduct(prod);
-                        setIsDetailModalOpen(true);
-                      }}
-                      onOpenQuickSale={(prod) => {
-                        setQuickSaleInitialProductId(prod.id);
-                        router.push(ROUTES.quicksale);
-                      }}
-                    />
-                  )}
+                      {currentTab === 'inventory' && (
+                        <InventoryView
+                          products={products}
+                          transactions={transactions}
+                          currency={initialStorePrefs.currency}
+                          onAddProduct={handleAddProduct}
+                          onUpdateProduct={handleUpdateProduct}
+                          onDeleteProduct={handleDeleteProduct}
+                          onAdjustStock={handleAdjustStock}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          highlightedItemId={highlightedItemId}
+                          onOpenProductDetail={(prod) => {
+                            setDetailProduct(prod);
+                            setIsDetailModalOpen(true);
+                          }}
+                          onOpenQuickSale={(prod) => {
+                            setQuickSaleInitialProductId(prod.id);
+                            router.push(ROUTES.quicksale);
+                          }}
+                        />
+                      )}
 
-                  {currentTab === 'cashflow' && (
-                    <CashFlowView
-                      transactions={transactions}
-                      products={products}
-                      currency={initialStorePrefs.currency}
-                      taxRate={initialStorePrefs.taxRate}
-                      onAddTransaction={handleAddTransaction}
-                      onUpdateTransaction={handleUpdateTransaction}
-                      onDeleteTransaction={handleDeleteTransaction}
-                      onAdjustStock={handleAdjustStock}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      setActiveTab={navigateToTab}
-                      highlightedItemId={highlightedItemId}
-                    />
-                  )}
+                      {currentTab === 'cashflow' && (
+                        <CashFlowView
+                          transactions={transactions}
+                          products={products}
+                          currency={initialStorePrefs.currency}
+                          taxRate={initialStorePrefs.taxRate}
+                          onAddTransaction={handleAddTransaction}
+                          onUpdateTransaction={handleUpdateTransaction}
+                          onDeleteTransaction={handleDeleteTransaction}
+                          onAdjustStock={handleAdjustStock}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          setActiveTab={navigateToTab}
+                          highlightedItemId={highlightedItemId}
+                        />
+                      )}
 
-                  {currentTab === 'expenses' && (
-                    <ExpensesView
-                      transactions={transactions}
-                      currency={initialStorePrefs.currency}
-                      onAddTransaction={handleAddTransaction}
-                      onUpdateTransaction={handleUpdateTransaction}
-                      onDeleteTransaction={handleDeleteTransaction}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      highlightedItemId={highlightedItemId}
-                    />
-                  )}
+                      {currentTab === 'expenses' && (
+                        <ExpensesView
+                          transactions={transactions}
+                          currency={initialStorePrefs.currency}
+                          onAddTransaction={handleAddTransaction}
+                          onUpdateTransaction={handleUpdateTransaction}
+                          onDeleteTransaction={handleDeleteTransaction}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          highlightedItemId={highlightedItemId}
+                        />
+                      )}
 
-                  {currentTab === 'debts' && (
-                    <DebtsView
-                      debts={debts}
-                      currency={initialStorePrefs.currency}
-                      onAddDebt={handleAddDebt}
-                      onUpdateDebt={handleUpdateDebt}
-                      onPayDebt={handlePayDebt}
-                      onDeleteDebt={handleDeleteDebt}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      setActiveTab={navigateToTab}
-                      highlightedItemId={highlightedItemId}
-                    />
-                  )}
+                      {currentTab === 'debts' && (
+                        <DebtsView
+                          debts={debts}
+                          currency={initialStorePrefs.currency}
+                          onAddDebt={handleAddDebt}
+                          onUpdateDebt={handleUpdateDebt}
+                          onPayDebt={handlePayDebt}
+                          onDeleteDebt={handleDeleteDebt}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          setActiveTab={navigateToTab}
+                          highlightedItemId={highlightedItemId}
+                        />
+                      )}
 
-                  {currentTab === 'mydebts' && (
-                    <MyDebtsView
-                      myDebts={myDebts}
-                      currency={initialStorePrefs.currency}
-                      onAddMyDebt={handleAddMyDebt}
-                      onUpdateMyDebt={handleUpdateMyDebt}
-                      onPayMyDebt={handlePayMyDebt}
-                      onDeleteMyDebt={handleDeleteMyDebt}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      setActiveTab={navigateToTab}
-                      highlightedItemId={highlightedItemId}
-                    />
-                  )}
+                      {currentTab === 'mydebts' && (
+                        <MyDebtsView
+                          myDebts={myDebts}
+                          currency={initialStorePrefs.currency}
+                          onAddMyDebt={handleAddMyDebt}
+                          onUpdateMyDebt={handleUpdateMyDebt}
+                          onPayMyDebt={handlePayMyDebt}
+                          onDeleteMyDebt={handleDeleteMyDebt}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          setActiveTab={navigateToTab}
+                          highlightedItemId={highlightedItemId}
+                        />
+                      )}
 
-                  {currentTab === 'settings' && (
-                    <SettingsView
-                      user={user}
-                      onUserProfileUpdated={async () => {
-                        const refreshed = await supabaseService.getCurrentUser();
-                        if (refreshed) setUser(refreshed);
-                      }}
-                      products={products}
-                      transactions={transactions}
-                      debts={debts}
-                      myDebts={myDebts}
-                      initialStoreName={initialStorePrefs.storeName}
-                      initialCurrency={initialStorePrefs.currency}
-                      initialTaxRate={initialStorePrefs.taxRate}
-                      onPrefsSaved={(prefs) => setInitialStorePrefs(prefs)}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      setActiveTab={navigateToTab}
-                      onResetData={handleResetData}
-                      onImportSpreadsheetActions={handleExecuteAIActionBatch}
-                      onRestoreData={(restoredData) => {
-                        if (restoredData.products) setProducts(restoredData.products);
-                        if (restoredData.transactions) setTransactions(restoredData.transactions);
-                        if (restoredData.debts) setDebts(restoredData.debts);
-                        if (restoredData.myDebts) setMyDebts(restoredData.myDebts);
-                      }}
-                    />
-                  )}
+                      {currentTab === 'settings' && (
+                        <SettingsView
+                          user={user}
+                          onUserProfileUpdated={async () => {
+                            const refreshed = await supabaseService.getCurrentUser();
+                            if (refreshed) setUser(refreshed);
+                          }}
+                          products={products}
+                          transactions={transactions}
+                          debts={debts}
+                          myDebts={myDebts}
+                          initialStoreName={initialStorePrefs.storeName}
+                          initialCurrency={initialStorePrefs.currency}
+                          initialTaxRate={initialStorePrefs.taxRate}
+                          onPrefsSaved={(prefs) => setInitialStorePrefs(prefs)}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          setActiveTab={navigateToTab}
+                          onResetData={handleResetData}
+                          onImportSpreadsheetActions={handleExecuteAIActionBatch}
+                          onRestoreData={(restoredData) => {
+                            if (restoredData.products) setProducts(restoredData.products);
+                            if (restoredData.transactions) setTransactions(restoredData.transactions);
+                            if (restoredData.debts) setDebts(restoredData.debts);
+                            if (restoredData.myDebts) setMyDebts(restoredData.myDebts);
+                          }}
+                        />
+                      )}
 
-                  {currentTab === 'reports' && (
-                    <ReportsView
-                      products={products}
-                      transactions={transactions}
-                      debts={debts}
-                      myDebts={myDebts}
-                      storeName={initialStorePrefs.storeName}
-                      currency={initialStorePrefs.currency}
-                      taxRate={initialStorePrefs.taxRate}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                    />
-                  )}
+                      {currentTab === 'reports' && (
+                        <ReportsView
+                          products={products}
+                          transactions={transactions}
+                          debts={debts}
+                          myDebts={myDebts}
+                          storeName={initialStorePrefs.storeName}
+                          currency={initialStorePrefs.currency}
+                          taxRate={initialStorePrefs.taxRate}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                        />
+                      )}
 
-                  {currentTab === 'chat' && (
-                    <ChatView
-                      products={products}
-                      transactions={transactions}
-                      debts={debts}
-                      myDebts={myDebts}
-                      currency={initialStorePrefs.currency}
-                      isDarkMode={isDarkMode}
-                      onBackToDashboard={() => navigateToTab('dashboard')}
-                      onExecuteAIAction={handleExecuteAIAction}
-                      onExecuteAIActionBatch={handleExecuteAIActionBatch}
-                      onUndoAIAction={handleUndoAIAction}
-                      user={user}
-                      onOpenAuth={(mode) => handleOpenAuth(mode)}
-                      onOpenProductDetail={(prod) => {
-                        setDetailProduct(prod);
-                        setIsDetailModalOpen(true);
-                      }}
-                      onNavigateToTab={(tab, highlightedId) => {
-                        navigateToTab(tab);
-                        if (highlightedId) setHighlightedItemId(highlightedId);
-                      }}
-                    />
+                      {currentTab === 'chat' && (
+                        <ChatView
+                          products={products}
+                          transactions={transactions}
+                          debts={debts}
+                          myDebts={myDebts}
+                          currency={initialStorePrefs.currency}
+                          isDarkMode={isDarkMode}
+                          onBackToDashboard={() => navigateToTab('dashboard')}
+                          onExecuteAIAction={handleExecuteAIAction}
+                          onExecuteAIActionBatch={handleExecuteAIActionBatch}
+                          onUndoAIAction={handleUndoAIAction}
+                          user={user}
+                          onOpenAuth={(mode) => handleOpenAuth(mode)}
+                          onOpenProductDetail={(prod) => {
+                            setDetailProduct(prod);
+                            setIsDetailModalOpen(true);
+                          }}
+                          onNavigateToTab={(tab, highlightedId) => {
+                            navigateToTab(tab);
+                            if (highlightedId) setHighlightedItemId(highlightedId);
+                          }}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               </div>
 
-              <QuickSaleModal
-                products={products}
-                isOpen={isQuickSaleRoute}
-                onClose={closeQuickSale}
-                onConfirmSale={handleConfirmQuickSale}
-                initialProductId={quickSaleInitialProductId}
-                currency={initialStorePrefs.currency}
-                taxRate={initialStorePrefs.taxRate}
-              />
+              {isQuickSaleRoute && isCloudDataReady && (
+                <QuickSaleModal
+                  products={products}
+                  isOpen={isQuickSaleRoute}
+                  onClose={closeQuickSale}
+                  onConfirmSale={handleConfirmQuickSale}
+                  initialProductId={quickSaleInitialProductId}
+                  currency={initialStorePrefs.currency}
+                  taxRate={initialStorePrefs.taxRate}
+                />
+              )}
 
-              {currentTab !== 'inventory' && (
+              {currentTab !== 'inventory' && isDetailModalOpen && (
                 <ProductDetailModal
-                  product={detailProduct ? products.find((p) => p.id === detailProduct.id) || detailProduct : null}
+                  product={
+                    detailProduct
+                      ? products.find((p) => p.id === detailProduct.id) || detailProduct
+                      : null
+                  }
                   isOpen={isDetailModalOpen}
                   currency={initialStorePrefs.currency}
                   onClose={() => {
@@ -1208,37 +1452,41 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
                 />
               )}
 
-              <RestockModal
-                products={products}
-                isOpen={isRestockOpen}
-                currency={initialStorePrefs.currency}
-                onClose={() => {
-                  setIsRestockOpen(false);
-                  setSelectedRestockProduct(null);
-                }}
-                onConfirmRestock={handleConfirmRestock}
-                initialSelectedProduct={selectedRestockProduct}
-              />
+              {isRestockOpen && (
+                <RestockModal
+                  products={products}
+                  isOpen={isRestockOpen}
+                  currency={initialStorePrefs.currency}
+                  onClose={() => {
+                    setIsRestockOpen(false);
+                    setSelectedRestockProduct(null);
+                  }}
+                  onConfirmRestock={handleConfirmRestock}
+                  initialSelectedProduct={selectedRestockProduct}
+                />
+              )}
 
-              <AddProductModal
-                isOpen={isAddProductModalOpen}
-                onClose={() => setIsAddProductModalOpen(false)}
-                onAddProduct={handleAddProduct}
-                categories={Array.from(new Set(products.map((p) => p.category))).filter(Boolean)}
-                currency={initialStorePrefs.currency}
-              />
+              {isAddProductModalOpen && (
+                <AddProductModal
+                  isOpen={isAddProductModalOpen}
+                  onClose={() => setIsAddProductModalOpen(false)}
+                  onAddProduct={handleAddProduct}
+                  categories={Array.from(new Set(products.map((p) => p.category))).filter(Boolean)}
+                  currency={initialStorePrefs.currency}
+                />
+              )}
 
-              <FeedbackModal
-                isOpen={isFeedbackModalOpen}
-                onClose={() => setIsFeedbackModalOpen(false)}
-                user={user}
-              />
+              {isFeedbackModalOpen && (
+                <FeedbackModal
+                  isOpen={isFeedbackModalOpen}
+                  onClose={() => setIsFeedbackModalOpen(false)}
+                  user={user}
+                />
+              )}
 
-              <UpgradeModal
-                isOpen={isPlansRoute}
-                onClose={closePlans}
-                isDarkMode={isDarkMode}
-              />
+              {isPlansRoute && (
+                <UpgradeModal isOpen={isPlansRoute} onClose={closePlans} isDarkMode={isDarkMode} />
+              )}
             </main>
           </motion.div>
         )}
@@ -1247,10 +1495,22 @@ function AppWorkspaceInner({ children }: { children: React.ReactNode }) {
   );
 }
 
+function AppWorkspaceRouteGate({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const routeInfo = resolveRoute(pathname);
+
+  // Strict route isolation: /558 and unmatched routes never mount workspace listeners or download store data.
+  if (!routeInfo) {
+    return <>{children}</>;
+  }
+
+  return <AppWorkspaceActive routeInfo={routeInfo} />;
+}
+
 export function AppWorkspaceShell({ children }: { children: React.ReactNode }) {
   return (
     <Suspense fallback={<SplashScreen />}>
-      <AppWorkspaceInner>{children}</AppWorkspaceInner>
+      <AppWorkspaceRouteGate>{children}</AppWorkspaceRouteGate>
     </Suspense>
   );
 }

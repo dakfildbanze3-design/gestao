@@ -140,6 +140,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
 3. Plano Prático para o Próximo Mês`;
 
     let responseText = "";
+    let usedModel: string = CANDIDATE_MODELS[0];
     let lastError: unknown = null;
 
     for (const modelName of CANDIDATE_MODELS) {
@@ -153,6 +154,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
         });
         if (interaction.output_text) {
           responseText = interaction.output_text;
+          usedModel = modelName;
           break;
         }
       } catch (err: unknown) {
@@ -162,6 +164,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
     }
 
     if (!responseText) {
+      void logAiUsage({ userId: auth.user.id, scope: "report", model: usedModel, status: "error" });
       const errStr = String(lastError instanceof Error ? lastError.message : lastError || "");
       if (errStr.includes("PERMISSION_DENIED") || errStr.includes("API_KEY_INVALID") || errStr.includes("403")) {
         return NextResponse.json(
@@ -181,7 +184,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
       );
     }
 
-    void logAiUsage({ userId: auth.user.id, scope: "report", model: CANDIDATE_MODELS[0], status: "ok" });
+    void logAiUsage({ userId: auth.user.id, scope: "report", model: usedModel, status: "ok" });
     return NextResponse.json({ reportText: responseText });
   } catch (error: unknown) {
     console.error("Erro na API de relatório:", error);

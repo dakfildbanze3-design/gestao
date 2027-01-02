@@ -26,6 +26,14 @@ const FRAME_CLASSES: Record<'auto' | 'light' | 'dark', string> = {
   dark: 'bg-[#141820] border border-zinc-800',
 };
 
+const PIXEL_SIZES: Record<BrandLogoSize, number> = {
+  xs: 24,
+  sm: 32,
+  md: 36,
+  lg: 40,
+  splash: 96,
+};
+
 export function BrandLogo({
   size = 'md',
   alt = 'Gestão de Negócio',
@@ -35,6 +43,7 @@ export function BrandLogo({
 }: BrandLogoProps) {
   const frameClass = framed ? FRAME_CLASSES[variant] : '';
   const splashPaddingClass = size === 'splash' && framed ? 'rounded-[24px] p-3.5' : '';
+  const pixelSize = PIXEL_SIZES[size];
 
   return (
     <span
@@ -43,6 +52,11 @@ export function BrandLogo({
       <img
         src="/logo.svg"
         alt={alt}
+        width={pixelSize}
+        height={pixelSize}
+        loading="eager"
+        decoding="sync"
+        fetchPriority={size === 'splash' ? 'high' : undefined}
         draggable={false}
         className="w-full h-full object-contain block"
       />
