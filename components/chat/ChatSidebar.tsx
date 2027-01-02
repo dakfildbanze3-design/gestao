@@ -1,7 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, SquarePen, Trash2, ArrowLeft, PanelLeftClose, X, Check } from 'lucide-react';
+import {
+  Search,
+  SquarePen,
+  Trash2,
+  ArrowLeft,
+  PanelLeftClose,
+  X,
+  Check,
+  Pencil,
+  Gauge,
+} from 'lucide-react';
 import { ChatSession } from '@/lib/memoryService';
 
 interface ChatSidebarProps {
@@ -13,7 +23,10 @@ interface ChatSidebarProps {
   onSearchChange: (q: string) => void;
   onNewChat: () => void;
   onSelectSession: (session: ChatSession) => void;
+  onRenameSession?: (sessionId: string, newTitle: string) => void;
   onDeleteSession: (sessionId: string) => void;
+  onOpenMemoryQuotaModal?: () => void;
+  quotaBadge?: string;
   onBackToDashboard: () => void;
   onCloseSidebar?: () => void;
 }
@@ -27,11 +40,25 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
   onSearchChange,
   onNewChat,
   onSelectSession,
+  onRenameSession,
   onDeleteSession,
+  onOpenMemoryQuotaModal,
+  quotaBadge,
   onBackToDashboard,
   onCloseSidebar,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const commitRename = (sessionId: string) => {
+    const clean = renameDraft.trim().slice(0, 60);
+    if (clean && onRenameSession) {
+      onRenameSession(sessionId, clean);
+    }
+    setRenamingId(null);
+    setRenameDraft('');
+  };
 
   return (
     <div className="flex flex-col h-full w-full bg-[#f9f9f9] dark:bg-[#171717] text-zinc-900 dark:text-zinc-100 select-none">
@@ -128,6 +155,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
           sessions.map((session) => {
             const isSelected = currentSessionId === session.id;
             const isConfirmingDelete = confirmDeleteId === session.id;
+            const isRenaming = renamingId === session.id;
             const msgCount = session.messages ? session.messages.length : 0;
 
             return (
@@ -136,78 +164,141 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
+                  if (isRenaming) return;
                   setConfirmDeleteId(null);
                   onSelectSession(session);
                 }}
                 onKeyDown={(e) => {
+                  if (isRenaming) return;
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setConfirmDeleteId(null);
                     onSelectSession(session);
                   }
                 }}
-                className={`group relative flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors text-left focus-visible:outline-none ${
+                className={`group relative flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg cursor-pointer transition-colors text-left focus-visible:outline-none ${
                   isSelected
                     ? 'bg-[#e8e8e8] dark:bg-[#2a2a2a] text-zinc-950 dark:text-white'
                     : 'text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <p className={`text-sm truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}>
-                    {session.title || 'Conversa'}
-                  </p>
-                  <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
-                    <span>{session.date || 'Hoje'}</span>
-                    {msgCount > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{msgCount} {msgCount === 1 ? 'msg' : 'msgs'}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {isConfirmingDelete ? (
-                  <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                {isRenaming ? (
+                  <div
+                    className="flex items-center gap-1 flex-1 min-w-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitRename(session.id);
+                        } else if (e.key === 'Escape') {
+                          setRenamingId(null);
+                        }
+                      }}
+                      className="flex-1 min-w-0 px-2 py-1 rounded-md bg-white dark:bg-[#1a1a1a] border border-zinc-300 dark:border-white/20 text-xs text-zinc-900 dark:text-white outline-none"
+                    />
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDeleteId(null);
-                        onDeleteSession(session.id);
-                      }}
-                      className="p-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 transition-colors focus-visible:outline-none"
-                      title="Confirmar exclusão"
-                      aria-label="Confirmar exclusão"
+                      onClick={() => commitRename(session.id)}
+                      className="p-1 rounded-md bg-[#2563eb] text-white hover:bg-blue-700"
+                      title="Guardar nome"
+                      aria-label="Guardar nome"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDeleteId(null);
-                      }}
-                      className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10 transition-colors focus-visible:outline-none"
+                      onClick={() => setRenamingId(null)}
+                      className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
                       title="Cancelar"
-                      aria-label="Cancelar exclusão"
+                      aria-label="Cancelar"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmDeleteId(session.id);
-                    }}
-                    className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/5 dark:hover:bg-white/10 transition-opacity opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none shrink-0"
-                    title="Apagar conversa"
-                    aria-label="Apagar conversa"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <>
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-sm truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}>
+                        {session.title || 'Conversa'}
+                      </p>
+                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums">
+                        <span>{session.date || 'Hoje'}</span>
+                        {msgCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{msgCount} {msgCount === 1 ? 'msg' : 'msgs'}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {isConfirmingDelete ? (
+                      <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(null);
+                            onDeleteSession(session.id);
+                          }}
+                          className="p-1 rounded-md bg-rose-600 text-white hover:bg-rose-700 transition-colors focus-visible:outline-none"
+                          title="Confirmar exclusão"
+                          aria-label="Confirmar exclusão"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(null);
+                          }}
+                          className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10 transition-colors focus-visible:outline-none"
+                          title="Cancelar"
+                          aria-label="Cancelar exclusão"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {onRenameSession && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteId(null);
+                              setRenamingId(session.id);
+                              setRenameDraft(session.title || '');
+                            }}
+                            className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-800 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-opacity opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
+                            title="Renomear conversa"
+                            aria-label="Renomear conversa"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(session.id);
+                          }}
+                          className="p-1.5 rounded-md text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/5 dark:hover:bg-white/10 transition-opacity opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none"
+                          title="Apagar conversa"
+                          aria-label="Apagar conversa"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             );
@@ -215,8 +306,26 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
         )}
       </div>
 
-      {/* Footer Back Button */}
-      <div className="p-3 border-t border-black/5 dark:border-white/5 shrink-0">
+      {/* Footer Actions */}
+      <div className="p-3 border-t border-black/5 dark:border-white/5 shrink-0 flex flex-col gap-1">
+        {onOpenMemoryQuotaModal && (
+          <button
+            type="button"
+            onClick={onOpenMemoryQuotaModal}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 hover:text-zinc-950 dark:hover:text-white transition-colors whitespace-nowrap focus-visible:outline-none"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-[#2563eb] dark:text-[#60a5fa] shrink-0" />
+              <span>Memória & Limites IA</span>
+            </span>
+            {quotaBadge && (
+              <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {quotaBadge}
+              </span>
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onBackToDashboard}

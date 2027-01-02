@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { notify } from '@/components/Feedback';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Menu, PanelLeftOpen, SquarePen, Share2, X, Download } from 'lucide-react';
+import { ArrowLeft, Menu, PanelLeftOpen, SquarePen, Share2, X, Download, Gauge } from 'lucide-react';
 import {
   ActionUndoPayload,
   ItemExecutionStatus,
@@ -14,6 +14,8 @@ import {
   ViewTab,
   StagedAIAction,
   GeneratedSpreadsheetFile,
+  WebSearchMeta,
+  WebSearchMode,
 } from '@/types/business';
 import { mergeUndoPayloads, ActionBatchProgress, ActionResult } from '@/lib/actionExecutor';
 import { supabaseService } from '@/lib/supabaseService';
@@ -25,10 +27,12 @@ import {
   saveLongTermMemory,
   summarizeConversationHistory,
 } from '@/lib/memoryService';
+import type { UserAiUsageSummary } from '@/lib/aiQuotas';
 import { ChatSidebar } from './chat/ChatSidebar';
 import { ChatMessageList } from './chat/ChatMessageList';
 import { ChatComposer } from './chat/ChatComposer';
 import { ProactiveInsightsBar } from './chat/ProactiveInsightsBar';
+import { AiMemoryQuotaModal } from './chat/AiMemoryQuotaModal';
 import { fileToDataUri, copyTextToClipboard } from './chat/chatUtils';
 import { getCurrencySymbol, generateId } from '@/lib/utils';
 
@@ -59,6 +63,9 @@ interface ChatViewProps {
   onOpenAuth?: (initialMode?: 'login' | 'register') => void;
   onOpenProductDetail?: (product: Product) => void;
   onNavigateToTab?: (tab: ViewTab, highlightedId?: string) => void;
+  onOpenPlans?: () => void;
+  pendingPrompt?: string | null;
+  onConsumePendingPrompt?: () => void;
 }
 
 interface ChatApiPayload {
@@ -74,6 +81,7 @@ interface ChatApiPayload {
     businessName?: string;
   } | null;
   spreadsheets?: GeneratedSpreadsheetFile[];
+  webSearch?: WebSearchMeta;
   error?: string;
 }
 
@@ -92,6 +100,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onOpenAuth,
   onOpenProductDetail,
   onNavigateToTab,
+  onOpenPlans,
+  pendingPrompt,
+  onConsumePendingPrompt,
 }) => {
   const [message, setMessage] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
@@ -107,6 +118,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isDesktopSidebarOpen, setIsDesktopSidebarOpen] = useState(true);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [isMemoryQuotaOpen, setIsMemoryQuotaOpen] = useState(false);
+  const [aiUsage, setAiUsage] = useState<UserAiUsageSummary | null>(null);
+  const [aiUsageLoading, setAiUsageLoading] = useState(false);
+  const [webSearchMode, setWebSearchMode] = useState<WebSearchMode>('auto');
 
   const [longTermMemory, setLongTermMemory] = useState<LongTermMemory>(() => getLongTermMemory(user?.id));
   const [userProfile, setUserProfile] = useState<{ full_name?: string | null; business_name?: string | null } | null>(null);
@@ -120,6 +135,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const streamingTextRef = useRef<string>('');
   const abortedByUserRef = useRef<boolean>(false);
+
+  const refreshAiUsage = useCallback(async () => {
+    if (!user?.id || !supabaseService.isReady()) return;
+    setAiUsageLoading(true);
+    try {
+      const token = await supabaseService.getAccessToken();
+      if (!token) return;
+      const res = await fetch('/api/ai/usage', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as UserAiUsageSummary;
+        setAiUsage(data);
+      }
+    } catch {
+      // ignore non-blocking usage indicator error
+    } finally {
+      setAiUsageLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void refreshAiUsage();
+  }, [refreshAiUsage]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -296,30 +335,60 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
-  const updateSessionsList = (newMessages: ChatMessage[], sessionId: string) => {
+  const updateSessionsList = (newMessages: ChatMessage[], sessionId: string, overrideTitle?: string) => {
     if (newMessages.length === 0) return;
     const firstUserMsg = newMessages.find((m) => m.role === 'user')?.text || 'Nova conversa';
-    const title = firstUserMsg.length > 30 ? firstUserMsg.substring(0, 30) + '...' : firstUserMsg;
+    const autoTitle = firstUserMsg.length > 30 ? firstUserMsg.substring(0, 30) + '...' : firstUserMsg;
+    const existingSession = sessions.find((s) => s.id === sessionId);
+    const title = overrideTitle || existingSession?.title || autoTitle;
+    const { summaryText } = summarizeConversationHistory(newMessages);
 
     const sessionObj: ChatSession = {
       id: sessionId,
       userId: user?.id || 'anonymous',
       title,
-      date: new Date().toLocaleDateString('pt-MZ', { day: '2-digit', month: '2-digit' }),
+      date: existingSession?.date || new Date().toLocaleDateString('pt-MZ', { day: '2-digit', month: '2-digit' }),
       updatedAt: Date.now(),
       messages: newMessages,
+      summary: summaryText || existingSession?.summary,
     };
 
     if (user && supabaseService.isReady()) {
-      supabaseService.saveChatSession(sessionObj);
+      void supabaseService.saveChatSession(sessionObj);
     }
 
     setSessions((prev) => {
       const exists = prev.some((s) => s.id === sessionId);
       return exists
-        ? prev.map((s) => (s.id === sessionId ? sessionObj : s))
+        ? prev.map((s) => (s.id === sessionId ? { ...sessionObj, title: overrideTitle || s.title || title } : s))
         : [sessionObj, ...prev];
     });
+  };
+
+  const handleRenameSession = (sessionId: string, newTitle: string) => {
+    const clean = newTitle.trim().slice(0, 60);
+    if (!clean) return;
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id !== sessionId) return s;
+        const updated = { ...s, title: clean, updatedAt: Date.now() };
+        if (user && supabaseService.isReady()) {
+          void supabaseService.saveChatSession(updated);
+        }
+        return updated;
+      })
+    );
+  };
+
+  const handleSaveLongTermMemory = async (nextMemory: LongTermMemory) => {
+    setLongTermMemory(nextMemory);
+    saveLongTermMemory(nextMemory, user?.id);
+    if (user?.id && supabaseService.isReady()) {
+      const ok = await supabaseService.saveLongTermMemory(nextMemory);
+      if (!ok) {
+        notify('Não foi possível sincronizar a memória permanente com a nuvem.');
+      }
+    }
   };
 
   const handleStopGeneration = () => {
@@ -662,84 +731,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
     .filter((d) => d.status === 'pending')
     .reduce((sum, d) => sum + d.amount, 0);
 
-  const handleSendMessage = async (textToSend?: string, overrideFile?: File) => {
-    const textInput = (textToSend ?? message).trim();
-    const currentFile = overrideFile ?? attachedFile;
-    if ((!textInput && !currentFile) || isLoading) return;
-
-    if (!user?.id) {
-      if (onOpenAuth) {
-        onOpenAuth('login');
-      } else {
-        notify('Apenas utilizadores autenticados podem conversar com a IA. Por favor, inicie sessão.');
-      }
-      return;
-    }
-
-    const activeSessionId = currentSessionId || `session-${Date.now()}`;
-    if (!currentSessionId) {
-      setCurrentSessionId(activeSessionId);
-    }
-
-    let attachmentPayload: { name: string; mimeType: string; data: string } | null = null;
-    let imagePreviewUrl: string | undefined;
-    let attachmentLabel: string | undefined;
-
-    if (currentFile) {
-      try {
-        const fileRes = await fileToDataUri(currentFile);
-        attachmentPayload = {
-          name: currentFile.name,
-          mimeType: fileRes.mimeType,
-          data: fileRes.data,
-        };
-        if (currentFile.type.startsWith('image/')) {
-          imagePreviewUrl = fileRes.previewUrl;
-        } else if (currentFile.type.startsWith('audio/')) {
-          attachmentLabel = 'Áudio / Voz';
-        } else {
-          attachmentLabel = `Documento: ${currentFile.name}`;
-        }
-      } catch (err) {
-        console.error('Error reading attached file:', err);
-        notify('Não foi possível ler o ficheiro selecionado.');
-        return;
-      }
-    }
-
-    const userDisplayText =
-      textInput ||
-      (currentFile?.type.startsWith('audio/')
-        ? 'Comando por voz'
-        : currentFile?.type.startsWith('image/')
-          ? ''
-          : currentFile
-            ? `Analisar documento: ${currentFile.name}`
-            : '');
-
-    const timeStr = new Date().toLocaleTimeString('pt-MZ', { hour: '2-digit', minute: '2-digit' });
-
-    const newMsg: ChatMessage = {
-      id: generateId('user'),
-      role: 'user',
-      text: userDisplayText,
-      timestamp: timeStr,
-      imagePreview: imagePreviewUrl,
-      attachmentLabel,
-    };
-
-    setMessages((prev) => {
-      const updated = [...prev, newMsg];
-      updateSessionsList(updated, activeSessionId);
-      return updated;
-    });
-
-    if (!overrideFile && !textToSend) {
-      setMessage('');
-      removeAttachedFile();
-    } else if (!overrideFile) {
-      removeAttachedFile();
-    }
+  const executeAiConversationTurn = async (params: {
+    activeSessionId: string;
+    textInput: string;
+    historyWithUserMsg: ChatMessage[];
+    attachmentPayload: { name: string; mimeType: string; data: string } | null;
+  }) => {
+    const { activeSessionId, textInput, historyWithUserMsg, attachmentPayload } = params;
 
     setIsLoading(true);
     setStreamingStatus(null);
@@ -787,8 +785,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         })),
       };
 
-      const currentFullHistory = [...messages, newMsg];
-      const { recentMessages, summaryText } = summarizeConversationHistory(currentFullHistory);
+      const { recentMessages, summaryText } = summarizeConversationHistory(historyWithUserMsg);
 
       const response = await fetch('/api/chat', {
         method: 'POST',
@@ -805,6 +802,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
           summary: summaryText,
           longTermMemory,
           sessionId: activeSessionId,
+          webSearchMode,
           stream: true,
         }),
       });
@@ -816,6 +814,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
         const errData = contentType.includes('application/json') ? await response.json().catch(() => ({})) : {};
         if (response.status === 413) {
           throw new Error('O ficheiro enviado excede o limite do servidor. Utilize um ficheiro menor.');
+        }
+        if (response.status === 429) {
+          void refreshAiUsage();
         }
         throw new Error(errData?.text || errData?.error || 'Erro na resposta da IA');
       }
@@ -942,6 +943,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         undoPayload,
         undoStatus: undoPayload ? 'available' : undefined,
         generatedSpreadsheets,
+        webSearch: payload.webSearch,
       };
 
       if (supabaseService.isReady() && responseText) {
@@ -957,6 +959,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         updateSessionsList(updated, activeSessionId);
         return updated;
       });
+      void refreshAiUsage();
     } catch (error) {
       const isAbort =
         abortedByUserRef.current ||
@@ -1019,6 +1022,169 @@ export const ChatView: React.FC<ChatViewProps> = ({
     }
   };
 
+  const handleSendMessage = async (textToSend?: string, overrideFile?: File) => {
+    const textInput = (textToSend ?? message).trim();
+    const currentFile = overrideFile ?? attachedFile;
+    if ((!textInput && !currentFile) || isLoading) return;
+
+    if (!user?.id) {
+      if (onOpenAuth) {
+        onOpenAuth('login');
+      } else {
+        notify('Apenas utilizadores autenticados podem conversar com a IA. Por favor, inicie sessão.');
+      }
+      return;
+    }
+
+    const activeSessionId = currentSessionId || `session-${Date.now()}`;
+    if (!currentSessionId) {
+      setCurrentSessionId(activeSessionId);
+    }
+
+    let attachmentPayload: { name: string; mimeType: string; data: string } | null = null;
+    let imagePreviewUrl: string | undefined;
+    let attachmentLabel: string | undefined;
+
+    if (currentFile) {
+      try {
+        const fileRes = await fileToDataUri(currentFile);
+        attachmentPayload = {
+          name: currentFile.name,
+          mimeType: fileRes.mimeType,
+          data: fileRes.data,
+        };
+        if (currentFile.type.startsWith('image/')) {
+          imagePreviewUrl = fileRes.previewUrl;
+        } else if (currentFile.type.startsWith('audio/')) {
+          attachmentLabel = 'Áudio / Voz';
+        } else {
+          attachmentLabel = `Documento: ${currentFile.name}`;
+        }
+      } catch (err) {
+        console.error('Error reading attached file:', err);
+        notify('Não foi possível ler o ficheiro selecionado.');
+        return;
+      }
+    }
+
+    const userDisplayText =
+      textInput ||
+      (currentFile?.type.startsWith('audio/')
+        ? 'Comando por voz'
+        : currentFile?.type.startsWith('image/')
+          ? ''
+          : currentFile
+            ? `Analisar documento: ${currentFile.name}`
+            : '');
+
+    const timeStr = new Date().toLocaleTimeString('pt-MZ', { hour: '2-digit', minute: '2-digit' });
+    const newMsgId = generateId('user');
+
+    const newMsg: ChatMessage = {
+      id: newMsgId,
+      role: 'user',
+      text: userDisplayText,
+      timestamp: timeStr,
+      imagePreview: imagePreviewUrl,
+      attachmentLabel,
+    };
+
+    const nextHistory = [...messages, newMsg];
+    setMessages((prev) => {
+      const updated = [...prev, newMsg];
+      updateSessionsList(updated, activeSessionId);
+      return updated;
+    });
+
+    // Upload image preview to Supabase Storage in background so persisted sessions store clean HTTPS URL
+    if (imagePreviewUrl && supabaseService.isReady()) {
+      void supabaseService.uploadChatImage(imagePreviewUrl).then((publicUrl) => {
+        if (!publicUrl) return;
+        setMessages((prev) => {
+          const updated = prev.map((m) => (m.id === newMsgId ? { ...m, imagePreview: publicUrl } : m));
+          updateSessionsList(updated, activeSessionId);
+          return updated;
+        });
+      });
+    }
+
+    if (!overrideFile && !textToSend) {
+      setMessage('');
+      removeAttachedFile();
+    } else if (!overrideFile) {
+      removeAttachedFile();
+    }
+
+    await executeAiConversationTurn({
+      activeSessionId,
+      textInput,
+      historyWithUserMsg: nextHistory,
+      attachmentPayload,
+    });
+  };
+
+  const handleEditUserMessage = async (msgId: string, newText: string) => {
+    if (isLoading || !user?.id) return;
+    const idx = messages.findIndex((m) => m.id === msgId && m.role === 'user');
+    if (idx === -1) return;
+
+    const activeSessionId = currentSessionId || `session-${Date.now()}`;
+    if (!currentSessionId) setCurrentSessionId(activeSessionId);
+
+    const editedMsg: ChatMessage = {
+      ...messages[idx],
+      text: newText.trim(),
+      timestamp: new Date().toLocaleTimeString('pt-MZ', { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const truncated = [...messages.slice(0, idx), editedMsg];
+    setMessages(truncated);
+    updateSessionsList(truncated, activeSessionId);
+
+    await executeAiConversationTurn({
+      activeSessionId,
+      textInput: editedMsg.text,
+      historyWithUserMsg: truncated,
+      attachmentPayload: null,
+    });
+  };
+
+  const handleRegenerateMessage = async (aiMsgId: string) => {
+    if (isLoading || !user?.id) return;
+    const aiIdx = messages.findIndex((m) => m.id === aiMsgId);
+    if (aiIdx <= 0) return;
+
+    let userIdx = aiIdx - 1;
+    while (userIdx >= 0 && messages[userIdx].role !== 'user') {
+      userIdx--;
+    }
+    if (userIdx < 0) return;
+
+    const targetUserMsg = messages[userIdx];
+    const activeSessionId = currentSessionId || `session-${Date.now()}`;
+    if (!currentSessionId) setCurrentSessionId(activeSessionId);
+
+    const trimmedHistory = messages.slice(0, aiIdx);
+    setMessages(trimmedHistory);
+    updateSessionsList(trimmedHistory, activeSessionId);
+
+    await executeAiConversationTurn({
+      activeSessionId,
+      textInput: targetUserMsg.text || targetUserMsg.attachmentLabel || 'Reanalisar pedido anterior.',
+      historyWithUserMsg: trimmedHistory,
+      attachmentPayload: null,
+    });
+  };
+
+  useEffect(() => {
+    if (pendingPrompt && !isLoading && user?.id) {
+      const promptText = pendingPrompt;
+      onConsumePendingPrompt?.();
+      void handleSendMessage(promptText);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPrompt, user?.id]);
+
   const filteredSessions = sessions.filter((session) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
@@ -1035,6 +1201,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     });
   };
 
+  const chatQuotaBadge = aiUsage
+    ? `${aiUsage.scopes.chat.dailyUsed}/${aiUsage.scopes.chat.dailyMax}`
+    : undefined;
+
   return (
     <div className="relative flex flex-row h-full w-full p-0 gap-0 bg-white dark:bg-[#212121] text-zinc-900 dark:text-zinc-100 min-h-0 overflow-hidden">
       {isDesktopSidebarOpen && (
@@ -1048,7 +1218,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
             onSearchChange={setSearchQuery}
             onNewChat={handleNewChat}
             onSelectSession={handleSelectSession}
+            onRenameSession={handleRenameSession}
             onDeleteSession={handleDeleteSession}
+            onOpenMemoryQuotaModal={() => {
+              void refreshAiUsage();
+              setIsMemoryQuotaOpen(true);
+            }}
+            quotaBadge={chatQuotaBadge}
             onBackToDashboard={onBackToDashboard}
             onCloseSidebar={() => setIsDesktopSidebarOpen(false)}
           />
@@ -1090,7 +1266,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   handleSelectSession(s);
                   setIsMenuOpen(false);
                 }}
+                onRenameSession={handleRenameSession}
                 onDeleteSession={handleDeleteSession}
+                onOpenMemoryQuotaModal={() => {
+                  setIsMenuOpen(false);
+                  void refreshAiUsage();
+                  setIsMemoryQuotaOpen(true);
+                }}
+                quotaBadge={chatQuotaBadge}
                 onBackToDashboard={onBackToDashboard}
                 onCloseSidebar={() => setIsMenuOpen(false)}
               />
@@ -1145,6 +1328,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                void refreshAiUsage();
+                setIsMemoryQuotaOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg transition-colors text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline-none tabular-nums"
+              title="Ver limites de IA e memória permanente"
+              aria-label="Ver limites de IA e memória permanente"
+            >
+              <Gauge className="w-4 h-4 text-[#2563eb] dark:text-[#60a5fa]" />
+              {aiUsage && (
+                <span className="hidden sm:inline">
+                  {aiUsage.scopes.chat.dailyUsed}/{aiUsage.scopes.chat.dailyMax}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={handleNewChat}
@@ -1210,6 +1411,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           onCancelActions={handleCancelActions}
           onPickCandidate={handlePickCandidate}
           onUndoAction={handleUndoAction}
+          onEditUserMessage={handleEditUserMessage}
+          onRegenerateMessage={handleRegenerateMessage}
         />
 
         <ChatComposer
@@ -1219,6 +1422,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
           isAuthenticated={Boolean(user?.id)}
           attachedFile={attachedFile}
           attachedFilePreview={attachedFilePreview}
+          webSearchMode={webSearchMode}
+          onWebSearchModeChange={setWebSearchMode}
           fileInputRef={fileInputRef}
           textareaRef={textareaRef}
           onMessageChange={setMessage}
@@ -1284,6 +1489,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
           );
         })()}
       </AnimatePresence>
+
+      <AiMemoryQuotaModal
+        isOpen={isMemoryQuotaOpen}
+        onClose={() => setIsMemoryQuotaOpen(false)}
+        usage={aiUsage}
+        usageLoading={aiUsageLoading}
+        onRefreshUsage={() => void refreshAiUsage()}
+        longTermMemory={longTermMemory}
+        onSaveLongTermMemory={handleSaveLongTermMemory}
+        onOpenPlans={onOpenPlans}
+      />
     </div>
   );
 };

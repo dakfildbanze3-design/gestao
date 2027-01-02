@@ -35,6 +35,7 @@ import {
   AUTH_FALLBACK_TIMEOUT_MS,
   CloudDataStatus,
   evaluateCloudHydrationOutcome,
+  isEmailConfirmationCallbackUrl,
   sanitizeNextRoute,
   shouldRedirectAuthenticatedFromAuth,
 } from '@/lib/initHelpers';
@@ -214,6 +215,20 @@ function AppWorkspaceActive({
   const [myDebts, setMyDebts] = useState<MyDebt[]>([]);
   const [isMenuDrawerOpen, setIsMenuDrawerOpen] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null);
+  const [pendingChatPrompt, setPendingChatPrompt] = useState<string | null>(null);
+
+  const handleUpdateStoreSettingsFromAI = useCallback(
+    (nextPrefs: { storeName: string; currency: string; taxRate: number }) => {
+      setInitialStorePrefs(nextPrefs);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('business_store_name', nextPrefs.storeName);
+        localStorage.setItem('business_currency', nextPrefs.currency);
+        localStorage.setItem('business_tax_rate', String(nextPrefs.taxRate));
+      }
+      return true;
+    },
+    []
+  );
 
   const reloadUserDataFromDatabase = useCallback(
     async (targetUser?: User | null, options?: { force?: boolean }) => {
@@ -452,6 +467,49 @@ function AppWorkspaceActive({
           event === 'USER_UPDATED'
         ) {
           if (newUser) {
+            const isConfirmationCallback = isEmailConfirmationCallbackUrl(
+              window.location.search,
+              window.location.hash
+            );
+            const isPendingConfirmation = supabaseService.isUserEmailConfirmationPending(newUser);
+
+            if (isPendingConfirmation) {
+              if (
+                isConfirmationCallback &&
+                newUser.user_metadata?.app_email_verification_pending === true
+              ) {
+                void (async () => {
+                  const confirmedUser = await supabaseService.completeEmailLinkConfirmation(newUser);
+                  if (
+                    !mounted ||
+                    !confirmedUser ||
+                    supabaseService.isUserEmailConfirmationPending(confirmedUser)
+                  ) {
+                    return;
+                  }
+                  setUser(confirmedUser);
+                  const activeType = routeTypeRef.current;
+                  const shouldHydrateNow =
+                    activeType === 'workspace' || activeType === 'plans' || activeType === 'auth';
+                  if (shouldHydrateNow && lastLoadedUserIdRef.current !== confirmedUser.id) {
+                    void reloadUserDataFromDatabase(confirmedUser);
+                  }
+                  setAuthLoading(false);
+                })();
+                return;
+              }
+
+              void supabaseService.signOut();
+              setUser(null);
+              setDataStatus('idle');
+              setAuthLoading(false);
+              return;
+            }
+
+            if (event === 'SIGNED_IN' || isConfirmationCallback) {
+              void supabaseService.completePendingSignupAssets(newUser);
+            }
+
             setUser(newUser);
             const activeType = routeTypeRef.current;
             const shouldHydrateNow =
@@ -972,6 +1030,8 @@ function AppWorkspaceActive({
     const result = await executeAction(rawAction as ActionCommand, {
       user,
       currency: initialStorePrefs.currency,
+      storePrefs: initialStorePrefs,
+      onUpdateStoreSettings: handleUpdateStoreSettingsFromAI,
       products,
       setProducts,
       transactions,
@@ -1014,6 +1074,8 @@ function AppWorkspaceActive({
       {
         user,
         currency: initialStorePrefs.currency,
+        storePrefs: initialStorePrefs,
+        onUpdateStoreSettings: handleUpdateStoreSettingsFromAI,
         products,
         setProducts,
         transactions,
@@ -1042,6 +1104,8 @@ function AppWorkspaceActive({
     const res = await revertActionUndo(undoPayload, {
       user,
       currency: initialStorePrefs.currency,
+      storePrefs: initialStorePrefs,
+      onUpdateStoreSettings: handleUpdateStoreSettingsFromAI,
       products,
       setProducts,
       transactions,
@@ -1376,6 +1440,10 @@ function AppWorkspaceActive({
                           currency={initialStorePrefs.currency}
                           taxRate={initialStorePrefs.taxRate}
                           onBackToDashboard={() => navigateToTab('dashboard')}
+                          onOpenChatWithPrompt={(prompt) => {
+                            setPendingChatPrompt(prompt);
+                            navigateToTab('chat');
+                          }}
                         />
                       )}
 
@@ -1393,6 +1461,9 @@ function AppWorkspaceActive({
                           onUndoAIAction={handleUndoAIAction}
                           user={user}
                           onOpenAuth={(mode) => handleOpenAuth(mode)}
+                          onOpenPlans={() => router.push(ROUTES.plans)}
+                          pendingPrompt={pendingChatPrompt}
+                          onConsumePendingPrompt={() => setPendingChatPrompt(null)}
                           onOpenProductDetail={(prod) => {
                             setDetailProduct(prod);
                             setIsDetailModalOpen(true);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkUserSuspended, logAiUsage, verifyAuthenticatedRequest } from '@/lib/serverAuth';
-import { CANDIDATE_MODELS, checkUserRateLimit, getGeminiClient } from '@/lib/geminiServer';
+import { CANDIDATE_MODELS, getGeminiClient } from '@/lib/geminiServer';
+import { enforceAiQuota } from '@/lib/aiQuotas';
 import type { StagedAIAction } from '@/types/business';
 
 interface IncomingSheet {
@@ -52,11 +53,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rateCheck = checkUserRateLimit(auth.user.id, 'sheets_ai_map', 15, 10 * 60 * 1000);
-    if (!rateCheck.allowed) {
+    const quotaCheck = await enforceAiQuota({
+      supabase: auth.supabase,
+      userId: auth.user.id,
+      scope: 'sheets_ai_map',
+    });
+    if (!quotaCheck.allowed) {
+      void logAiUsage({ userId: auth.user.id, scope: 'sheets_ai_map', status: 'blocked' });
       return NextResponse.json(
-        { error: `Limite temporário atingido. Tente novamente em ${rateCheck.retryAfterSec}s.` },
-        { status: 429, headers: { 'Retry-After': String(rateCheck.retryAfterSec) } }
+        {
+          error: quotaCheck.message || `Limite temporário atingido. Tente novamente em ${quotaCheck.retryAfterSec}s.`,
+          quota: {
+            reason: quotaCheck.reason,
+            effectivePlan: quotaCheck.effectivePlan,
+            dailyUsed: quotaCheck.dailyUsed,
+            dailyMax: quotaCheck.dailyMax,
+            monthlyUsed: quotaCheck.monthlyUsed,
+            monthlyMax: quotaCheck.monthlyMax,
+          },
+        },
+        { status: 429, headers: quotaCheck.headers }
       );
     }
 
@@ -180,17 +196,20 @@ RESPONDA EXCLUSIVAMENTE COM UM OBJETO JSON VÁLIDO NO FORMATO:
         };
       });
 
-    return NextResponse.json({
-      summary:
-        typeof parsedJson.summary === 'string' && parsedJson.summary.trim()
-          ? parsedJson.summary.trim()
-          : `Foram preparados ${normalizedActions.length} registos a partir da planilha.`,
-      detectedKind:
-        typeof parsedJson.detectedKind === 'string' ? parsedJson.detectedKind : 'Planilha',
-      columnMapping: Array.isArray(parsedJson.columnMapping) ? parsedJson.columnMapping.slice(0, 20) : [],
-      warnings: Array.isArray(parsedJson.warnings) ? parsedJson.warnings.map(String).slice(0, 10) : [],
-      actions: normalizedActions,
-    });
+    return NextResponse.json(
+      {
+        summary:
+          typeof parsedJson.summary === 'string' && parsedJson.summary.trim()
+            ? parsedJson.summary.trim()
+            : `Foram preparados ${normalizedActions.length} registos a partir da planilha.`,
+        detectedKind:
+          typeof parsedJson.detectedKind === 'string' ? parsedJson.detectedKind : 'Planilha',
+        columnMapping: Array.isArray(parsedJson.columnMapping) ? parsedJson.columnMapping.slice(0, 20) : [],
+        warnings: Array.isArray(parsedJson.warnings) ? parsedJson.warnings.map(String).slice(0, 10) : [],
+        actions: normalizedActions,
+      },
+      { headers: quotaCheck.headers }
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erro interno ao analisar planilha.';
     return NextResponse.json({ error: msg }, { status: 500 });

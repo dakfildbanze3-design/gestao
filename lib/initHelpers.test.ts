@@ -4,6 +4,8 @@ import {
   AUTH_FALLBACK_TIMEOUT_MS,
   DARK_MODE_INIT_SCRIPT,
   evaluateCloudHydrationOutcome,
+  isEmailAccountUnconfirmed,
+  isEmailConfirmationCallbackUrl,
   sanitizeNextRoute,
   shouldRedirectAuthenticatedFromAuth,
 } from './initHelpers';
@@ -101,5 +103,60 @@ test('evaluateCloudHydrationOutcome distinguishes empty valid accounts from clou
       myDebtsOk: true,
     }),
     'error'
+  );
+});
+
+test('isEmailConfirmationCallbackUrl detects confirmed, code, token_hash, and magiclink/signup redirects', () => {
+  assert.equal(isEmailConfirmationCallbackUrl('?confirmed=1', ''), true);
+  assert.equal(isEmailConfirmationCallbackUrl('?code=abc123', ''), true);
+  assert.equal(isEmailConfirmationCallbackUrl('', '#access_token=tok&type=signup'), true);
+  assert.equal(isEmailConfirmationCallbackUrl('?token_hash=xyz&type=email', ''), true);
+  assert.equal(isEmailConfirmationCallbackUrl('?next=%2Fpainel', ''), false);
+  assert.equal(isEmailConfirmationCallbackUrl('', ''), false);
+});
+
+test('isEmailAccountUnconfirmed enforces confirmation on email/password accounts while allowing OAuth', () => {
+  // Missing confirmation timestamp -> blocked
+  assert.equal(
+    isEmailAccountUnconfirmed({
+      provider: 'email',
+      identityProviders: ['email'],
+      emailConfirmedAt: null,
+      confirmedAt: null,
+    }),
+    true
+  );
+
+  // App-level pending verification flag overrides server confirmation when Confirm email is OFF in Supabase
+  assert.equal(
+    isEmailAccountUnconfirmed({
+      provider: 'email',
+      identityProviders: ['email'],
+      appPendingFlag: true,
+      emailConfirmedAt: '2026-01-01T00:00:00Z',
+    }),
+    true
+  );
+
+  // Confirmed email account without pending flag -> allowed
+  assert.equal(
+    isEmailAccountUnconfirmed({
+      provider: 'email',
+      identityProviders: ['email'],
+      appPendingFlag: false,
+      emailConfirmedAt: '2026-01-01T00:00:00Z',
+    }),
+    false
+  );
+
+  // Google OAuth account -> allowed
+  assert.equal(
+    isEmailAccountUnconfirmed({
+      provider: 'google',
+      identityProviders: ['google'],
+      appPendingFlag: false,
+      emailConfirmedAt: null,
+    }),
+    false
   );
 });

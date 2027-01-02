@@ -59,3 +59,47 @@ export function evaluateCloudHydrationOutcome(results: {
   }
   return 'error';
 }
+
+export function isEmailConfirmationCallbackUrl(search: string, hash: string): boolean {
+  const combined = `${search || ''}&${hash || ''}`.replace(/^[?#&]+/, '');
+  if (!combined) return false;
+
+  const params = new URLSearchParams(combined.replace(/#/g, '&'));
+  if (params.get('confirmed') === '1') return true;
+
+  const authType = (params.get('type') || '').toLowerCase();
+  if (authType === 'signup' || authType === 'magiclink' || authType === 'email') {
+    return true;
+  }
+
+  return Boolean(
+    params.get('code') ||
+      params.get('token_hash') ||
+      params.get('access_token')
+  );
+}
+
+export function isEmailAccountUnconfirmed(params: {
+  provider?: string | null;
+  identityProviders?: Array<string | null | undefined>;
+  appPendingFlag?: boolean;
+  emailConfirmedAt?: string | null;
+  confirmedAt?: string | null;
+}): boolean {
+  if (params.appPendingFlag === true) {
+    return true;
+  }
+
+  const hasOAuthIdentity =
+    (Boolean(params.provider) && params.provider !== 'email') ||
+    Boolean(
+      params.identityProviders?.some((provider) => Boolean(provider) && provider !== 'email')
+    );
+
+  if (hasOAuthIdentity) {
+    return false;
+  }
+
+  return !params.emailConfirmedAt && !params.confirmedAt;
+}
+

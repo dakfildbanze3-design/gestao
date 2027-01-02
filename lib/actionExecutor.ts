@@ -10,6 +10,7 @@ import {
   ViewTab,
   SplitPaymentEntry,
   StagedAIAction,
+  StorePrefsSnapshot,
 } from '@/types/business';
 
 export interface ActionCommandData {
@@ -71,6 +72,12 @@ export interface ActionCommandData {
   unit?: string;
   phone?: string;
   id?: string;
+  store_name?: string;
+  storeName?: string;
+  currency?: string;
+  moeda?: string;
+  tax_rate?: number | string;
+  taxRate?: number | string;
   [key: string]: unknown;
 }
 
@@ -107,6 +114,8 @@ export interface ActionBatchProgress {
 export interface ExecutionContext {
   user?: User | null;
   currency?: string;
+  storePrefs?: StorePrefsSnapshot;
+  onUpdateStoreSettings?: (next: StorePrefsSnapshot) => Promise<boolean> | boolean | void;
   products: Product[];
   setProducts: React.Dispatch<React.SetStateAction<Product[]>>;
   transactions: Transaction[];
@@ -118,6 +127,23 @@ export interface ExecutionContext {
   setActiveTab?: (tab: ViewTab) => void;
   setHighlightedItemId?: (id: string | null) => void;
   autoNavigate?: boolean;
+}
+
+const MAX_SAFE_AMOUNT = 1_000_000_000;
+
+function isReasonablePositiveNumber(val: unknown): val is number {
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0 && n <= MAX_SAFE_AMOUNT;
+}
+
+function sanitizeIsoDateInput(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const parsed = Date.parse(trimmed.slice(0, 10));
+    if (Number.isFinite(parsed)) return trimmed.slice(0, 10);
+  }
+  return undefined;
 }
 
 function isDangerousInput(value: unknown): boolean {
@@ -250,6 +276,9 @@ function normalizeData(command: ActionCommand) {
     unit: asStr(command.unit ?? d.unit) || 'un',
     phone: asStr(command.phone ?? d.phone),
     id: asStr(command.id ?? d.id),
+    storeName: asStr(command.store_name ?? d.store_name ?? command.storeName ?? d.storeName),
+    currency: asStr(command.currency ?? d.currency ?? command.moeda ?? d.moeda),
+    taxRate: asNumOrStr(command.tax_rate ?? d.tax_rate ?? command.taxRate ?? d.taxRate),
   };
 }
 
@@ -397,12 +426,12 @@ export async function executeAction(
       const price =
         unitPrice !== undefined && Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : targetProduct.salePrice;
       const rawTotal = payload.total !== undefined ? Number(payload.total) : qty * price;
-      if (!Number.isFinite(price) || price < 0 || !Number.isFinite(rawTotal) || rawTotal <= 0) {
+      if (!Number.isFinite(price) || price < 0 || !isReasonablePositiveNumber(rawTotal)) {
         return { success: false, actionType, error: 'Valor ou preço unitário inválido para registrar a venda.' };
       }
 
       const totalAmount = Number(rawTotal.toFixed(2));
-      const txDate = payload.date || new Date().toISOString();
+      const txDate = sanitizeIsoDateInput(payload.date) || new Date().toISOString();
       const txCategory = payload.category || targetProduct.category || 'Venda de Produtos';
 
       const updatedProduct: Product = {
@@ -445,9 +474,17 @@ export async function executeAction(
             for (const rollbackTx of createdTxs) {
               await supabaseService.deleteTransaction(rollbackTx.id);
             }
-            await supabaseService.upsertProduct(targetProduct);
-            ctx.setProducts((prev) => prev.map((p) => (p.id === targetProduct.id ? targetProduct : p)));
-            return { success: false, actionType, error: 'Erro ao registrar a transação financeira no banco de dados.' };
+            const restoredProdOk = await supabaseService.upsertProduct(targetProduct);
+            if (restoredProdOk) {
+              ctx.setProducts((prev) => prev.map((p) => (p.id === targetProduct.id ? targetProduct : p)));
+            }
+            return {
+              success: false,
+              actionType,
+              error: restoredProdOk
+                ? 'Erro ao registrar a transação financeira no banco de dados. O estoque foi restaurado.'
+                : 'Erro ao registrar a venda e ao restaurar o estoque automaticamente. Confira o estoque do produto.',
+            };
           }
         }
         createdTxs.push(newTx);
@@ -519,11 +556,14 @@ export async function executeAction(
         !Number.isFinite(initialQty) ||
         !Number.isFinite(minQuantity) ||
         salePrice < 0 ||
+        salePrice > MAX_SAFE_AMOUNT ||
         purchasePrice < 0 ||
+        purchasePrice > MAX_SAFE_AMOUNT ||
         initialQty < 0 ||
+        initialQty > MAX_SAFE_AMOUNT ||
         minQuantity < 0
       ) {
-        return { success: false, actionType, error: 'Valores e quantidades devem ser números válidos e não negativos.' };
+        return { success: false, actionType, error: 'Valores e quantidades devem ser números válidos e dentro dos limites permitidos.' };
       }
 
       const newProdId = generateId('prod');
@@ -707,13 +747,13 @@ export async function executeAction(
 
       const splits =
         payload.splitPayments.length > 1
-          ? payload.splitPayments
-          : amount !== undefined && Number.isFinite(amount) && amount > 0
-            ? [{ method: payload.paymentMethod || 'Numerário', amount: Number(amount.toFixed(2)) }]
+          ? payload.splitPayments.filter((s) => isReasonablePositiveNumber(s.amount))
+          : isReasonablePositiveNumber(amount)
+            ? [{ method: payload.paymentMethod || 'Numerário', amount: Number(Number(amount).toFixed(2)) }]
             : [];
 
       if (splits.length === 0) {
-        return { success: false, actionType, error: 'Valor da despesa inválido ou não informado.' };
+        return { success: false, actionType, error: 'Valor da despesa inválido ou fora dos limites permitidos.' };
       }
 
       const createdTxs: Transaction[] = [];
@@ -768,13 +808,13 @@ export async function executeAction(
 
       const splits =
         payload.splitPayments.length > 1
-          ? payload.splitPayments
-          : amount !== undefined && Number.isFinite(amount) && amount > 0
-            ? [{ method: payload.paymentMethod || 'M-Pesa', amount: Number(amount.toFixed(2)) }]
+          ? payload.splitPayments.filter((s) => isReasonablePositiveNumber(s.amount))
+          : isReasonablePositiveNumber(amount)
+            ? [{ method: payload.paymentMethod || 'M-Pesa', amount: Number(Number(amount).toFixed(2)) }]
             : [];
 
       if (splits.length === 0) {
-        return { success: false, actionType, error: 'Valor da receita inválido ou não informado.' };
+        return { success: false, actionType, error: 'Valor da receita inválido ou fora dos limites permitidos.' };
       }
 
       const createdTxs: Transaction[] = [];
@@ -933,19 +973,19 @@ export async function executeAction(
         return { success: false, actionType, error: 'Nome do cliente não informado.' };
       }
 
-      if (amount === undefined || !Number.isFinite(amount) || amount <= 0) {
-        return { success: false, actionType, error: 'Valor da dívida do cliente inválido ou não informado.' };
+      if (!isReasonablePositiveNumber(amount)) {
+        return { success: false, actionType, error: 'Valor da dívida do cliente inválido ou fora do limite.' };
       }
 
       const newDebtId = generateId('debt');
       const newDebt: Debt = {
         id: newDebtId,
         clientName: customer.trim(),
-        amount: Number(amount.toFixed(2)),
+        amount: Number(Number(amount).toFixed(2)),
         description: payload.description || 'Dívida registrada via IA',
         phone: payload.phone || '',
-        date: payload.date || new Date().toISOString().slice(0, 10),
-        dueDate: payload.dueDate || undefined,
+        date: sanitizeIsoDateInput(payload.date) || new Date().toISOString().slice(0, 10),
+        dueDate: sanitizeIsoDateInput(payload.dueDate),
         status: 'pending',
       };
 
@@ -988,19 +1028,19 @@ export async function executeAction(
         return { success: false, actionType, error: 'Nome do fornecedor/credor não informado.' };
       }
 
-      if (amount === undefined || !Number.isFinite(amount) || amount <= 0) {
-        return { success: false, actionType, error: 'Valor da conta a pagar inválido ou não informado.' };
+      if (!isReasonablePositiveNumber(amount)) {
+        return { success: false, actionType, error: 'Valor da conta a pagar inválido ou fora do limite.' };
       }
 
       const newMyDebtId = generateId('mydebt');
       const newMyDebt: MyDebt = {
         id: newMyDebtId,
         creditorName: supplier.trim(),
-        amount: Number(amount.toFixed(2)),
+        amount: Number(Number(amount).toFixed(2)),
         description: payload.description || 'Conta a pagar registrada via IA',
         phone: payload.phone || '',
-        date: payload.date || new Date().toISOString().slice(0, 10),
-        dueDate: payload.dueDate || undefined,
+        date: sanitizeIsoDateInput(payload.date) || new Date().toISOString().slice(0, 10),
+        dueDate: sanitizeIsoDateInput(payload.dueDate),
         status: 'pending',
       };
 
@@ -1105,8 +1145,14 @@ export async function executeAction(
       if (supabaseService.isReady()) {
         const savedTx = await supabaseService.upsertTransaction(newTx);
         if (!savedTx) {
-          await supabaseService.upsertDebt(targetDebt);
-          return { success: false, actionType, error: 'Erro ao registrar recebimento no fluxo de caixa.' };
+          const rollbackOk = await supabaseService.upsertDebt(targetDebt);
+          return {
+            success: false,
+            actionType,
+            error: rollbackOk
+              ? 'Erro ao registrar recebimento no fluxo de caixa. A dívida foi restaurada.'
+              : 'Erro ao registrar recebimento no caixa e ao reverter o estado da dívida. Confira a aba Dívidas.',
+          };
         }
       }
 
@@ -1205,8 +1251,14 @@ export async function executeAction(
       if (supabaseService.isReady()) {
         const savedTx = await supabaseService.upsertTransaction(newTx);
         if (!savedTx) {
-          await supabaseService.upsertMyDebt(targetDebt);
-          return { success: false, actionType, error: 'Erro ao registrar saída no fluxo de caixa.' };
+          const rollbackOk = await supabaseService.upsertMyDebt(targetDebt);
+          return {
+            success: false,
+            actionType,
+            error: rollbackOk
+              ? 'Erro ao registrar saída no fluxo de caixa. A conta foi restaurada.'
+              : 'Erro ao registrar saída no caixa e ao reverter a conta a pagar. Confira a aba Contas a Pagar.',
+          };
         }
       }
 
@@ -1295,6 +1347,214 @@ export async function executeAction(
         data: updatedTx,
         undo: {
           restoreTransactions: [{ ...targetTx }],
+        },
+      };
+    }
+
+    // ==========================================
+    // UPDATE_DEBT
+    // ==========================================
+    case 'UPDATE_DEBT': {
+      const targetId = payload.debtId;
+      const clientQuery = payload.customer ? cleanStr(payload.customer) : '';
+      let targetDebt = targetId ? ctx.debts.find((d) => d.id === targetId) : undefined;
+
+      if (!targetDebt && clientQuery) {
+        const matches = ctx.debts.filter((d) => cleanStr(d.clientName).includes(clientQuery));
+        if (matches.length === 1) {
+          targetDebt = matches[0];
+        } else if (matches.length > 1) {
+          return {
+            success: false,
+            actionType,
+            error: `Existem ${matches.length} dívidas para '${payload.customer}'. Escolha qual editar:`,
+            candidates: matches.slice(0, 6).map((d) => ({
+              label: `${d.clientName} • ${formatMZN(d.amount, ctx.currency)} (${d.description})`,
+              action: {
+                id: `pick-udebt-${d.id}`,
+                action: 'UPDATE_DEBT',
+                label: `Editar dívida de ${d.clientName}`,
+                data: {
+                  ...(command.data && typeof command.data === 'object' ? command.data : {}),
+                  debt_id: d.id,
+                  client_name: d.clientName,
+                },
+              },
+            })),
+          };
+        }
+      }
+
+      if (!targetDebt) {
+        return { success: false, actionType, error: 'Dívida de cliente não encontrada para edição.' };
+      }
+
+      const nextAmount =
+        payload.amount !== undefined
+          ? isReasonablePositiveNumber(payload.amount)
+            ? Number(Number(payload.amount).toFixed(2))
+            : NaN
+          : targetDebt.amount;
+
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+        return { success: false, actionType, error: 'Valor da dívida inválido para atualização.' };
+      }
+
+      const nextDueDate = payload.dueDate ? sanitizeIsoDateInput(payload.dueDate) || targetDebt.dueDate : targetDebt.dueDate;
+      const updatedDebt: Debt = {
+        ...targetDebt,
+        clientName: payload.newName?.trim() || targetDebt.clientName,
+        amount: nextAmount,
+        description: payload.newDescription?.trim() || payload.description?.trim() || targetDebt.description,
+        phone: payload.phone !== undefined ? payload.phone.trim() : targetDebt.phone,
+        dueDate: nextDueDate,
+      };
+
+      if (supabaseService.isReady()) {
+        const saved = await supabaseService.upsertDebt(updatedDebt);
+        if (!saved) {
+          return { success: false, actionType, error: 'Erro ao atualizar a dívida no banco de dados.' };
+        }
+      }
+      ctx.setDebts((prev) => prev.map((d) => (d.id === targetDebt.id ? updatedDebt : d)));
+      if (ctx.setHighlightedItemId) ctx.setHighlightedItemId(updatedDebt.id);
+
+      return {
+        success: true,
+        actionType,
+        message: `• **Dívida Atualizada!** ${updatedDebt.clientName} • ${formatMZN(updatedDebt.amount, ctx.currency)}${updatedDebt.dueDate ? ` • Venc.: ${updatedDebt.dueDate}` : ''} [Abrir Dívidas](tab:debts)`,
+        data: updatedDebt,
+        undo: {
+          restoreDebts: [{ ...targetDebt }],
+        },
+      };
+    }
+
+    // ==========================================
+    // UPDATE_MY_DEBT
+    // ==========================================
+    case 'UPDATE_MY_DEBT': {
+      const targetId = payload.debtId;
+      const supplierQuery = payload.supplier ? cleanStr(payload.supplier) : '';
+      let targetDebt = targetId ? ctx.myDebts.find((d) => d.id === targetId) : undefined;
+
+      if (!targetDebt && supplierQuery) {
+        const matches = ctx.myDebts.filter((d) => cleanStr(d.creditorName).includes(supplierQuery));
+        if (matches.length === 1) {
+          targetDebt = matches[0];
+        } else if (matches.length > 1) {
+          return {
+            success: false,
+            actionType,
+            error: `Existem ${matches.length} contas a pagar para '${payload.supplier}'. Escolha qual editar:`,
+            candidates: matches.slice(0, 6).map((d) => ({
+              label: `${d.creditorName} • ${formatMZN(d.amount, ctx.currency)} (${d.description})`,
+              action: {
+                id: `pick-umydebt-${d.id}`,
+                action: 'UPDATE_MY_DEBT',
+                label: `Editar conta de ${d.creditorName}`,
+                data: {
+                  ...(command.data && typeof command.data === 'object' ? command.data : {}),
+                  debt_id: d.id,
+                  creditor_name: d.creditorName,
+                },
+              },
+            })),
+          };
+        }
+      }
+
+      if (!targetDebt) {
+        return { success: false, actionType, error: 'Conta a pagar não encontrada para edição.' };
+      }
+
+      const nextAmount =
+        payload.amount !== undefined
+          ? isReasonablePositiveNumber(payload.amount)
+            ? Number(Number(payload.amount).toFixed(2))
+            : NaN
+          : targetDebt.amount;
+
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+        return { success: false, actionType, error: 'Valor da conta inválido para atualização.' };
+      }
+
+      const nextDueDate = payload.dueDate ? sanitizeIsoDateInput(payload.dueDate) || targetDebt.dueDate : targetDebt.dueDate;
+      const updatedDebt: MyDebt = {
+        ...targetDebt,
+        creditorName: payload.newName?.trim() || targetDebt.creditorName,
+        amount: nextAmount,
+        description: payload.newDescription?.trim() || payload.description?.trim() || targetDebt.description,
+        phone: payload.phone !== undefined ? payload.phone.trim() : targetDebt.phone,
+        dueDate: nextDueDate,
+      };
+
+      if (supabaseService.isReady()) {
+        const saved = await supabaseService.upsertMyDebt(updatedDebt);
+        if (!saved) {
+          return { success: false, actionType, error: 'Erro ao atualizar a conta a pagar no banco de dados.' };
+        }
+      }
+      ctx.setMyDebts((prev) => prev.map((d) => (d.id === targetDebt.id ? updatedDebt : d)));
+      if (ctx.setHighlightedItemId) ctx.setHighlightedItemId(updatedDebt.id);
+
+      return {
+        success: true,
+        actionType,
+        message: `• **Conta a Pagar Atualizada!** ${updatedDebt.creditorName} • ${formatMZN(updatedDebt.amount, ctx.currency)}${updatedDebt.dueDate ? ` • Venc.: ${updatedDebt.dueDate}` : ''} [Abrir Contas a Pagar](tab:mydebts)`,
+        data: updatedDebt,
+        undo: {
+          restoreMyDebts: [{ ...targetDebt }],
+        },
+      };
+    }
+
+    // ==========================================
+    // UPDATE_STORE_SETTINGS
+    // ==========================================
+    case 'UPDATE_STORE_SETTINGS': {
+      const currentPrefs: StorePrefsSnapshot = ctx.storePrefs || {
+        storeName: 'Gestão de Negócio',
+        currency: ctx.currency || 'MT (Meticais)',
+        taxRate: 0,
+      };
+
+      const nextStoreName = payload.storeName?.trim() || payload.newName?.trim() || currentPrefs.storeName;
+      const nextCurrency = payload.currency?.trim() || currentPrefs.currency;
+      let nextTaxRate = currentPrefs.taxRate;
+
+      if (payload.taxRate !== undefined && payload.taxRate !== '') {
+        const parsedTax = Number(payload.taxRate);
+        if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+          return { success: false, actionType, error: 'A taxa de IVA deve estar entre 0% e 100%.' };
+        }
+        nextTaxRate = Number(parsedTax.toFixed(2));
+      }
+
+      const nextPrefs: StorePrefsSnapshot = {
+        storeName: nextStoreName.slice(0, 100),
+        currency: nextCurrency.slice(0, 40),
+        taxRate: nextTaxRate,
+      };
+
+      if (supabaseService.isReady()) {
+        const saved = await supabaseService.saveSettings(nextPrefs);
+        if (!saved) {
+          return { success: false, actionType, error: 'Erro ao guardar configurações da loja no banco de dados.' };
+        }
+      }
+
+      if (ctx.onUpdateStoreSettings) {
+        await ctx.onUpdateStoreSettings(nextPrefs);
+      }
+
+      return {
+        success: true,
+        actionType,
+        message: `• **Configurações Atualizadas!** Loja: ${nextPrefs.storeName} • Moeda: ${nextPrefs.currency} • IVA: ${nextPrefs.taxRate}% [Abrir Configurações](tab:settings)`,
+        data: nextPrefs,
+        undo: {
+          restoreStoreSettings: { ...currentPrefs },
         },
       };
     }
@@ -1545,8 +1805,13 @@ export function mergeUndoPayloads(undos: Array<ActionUndoPayload | undefined>): 
   const restoreDebtMap = new Map<string, Debt>();
   const restoreMyDebtMap = new Map<string, MyDebt>();
 
+  let restoreStoreSettings: StorePrefsSnapshot | undefined;
+
   for (const u of undos) {
     if (!u) continue;
+    if (u.restoreStoreSettings && !restoreStoreSettings) {
+      restoreStoreSettings = { ...u.restoreStoreSettings };
+    }
 
     for (const p of u.restoreProducts || []) {
       if (!createdProductIds.has(p.id) && !restoreProductMap.has(p.id)) {
@@ -1594,6 +1859,7 @@ export function mergeUndoPayloads(undos: Array<ActionUndoPayload | undefined>): 
     deleteDebtIds: Array.from(createdDebtIds),
     restoreMyDebts: Array.from(restoreMyDebtMap.values()),
     deleteMyDebtIds: Array.from(createdMyDebtIds),
+    restoreStoreSettings,
   };
 
   const hasAny =
@@ -1604,7 +1870,8 @@ export function mergeUndoPayloads(undos: Array<ActionUndoPayload | undefined>): 
     (merged.restoreDebts?.length || 0) > 0 ||
     (merged.deleteDebtIds?.length || 0) > 0 ||
     (merged.restoreMyDebts?.length || 0) > 0 ||
-    (merged.deleteMyDebtIds?.length || 0) > 0;
+    (merged.deleteMyDebtIds?.length || 0) > 0 ||
+    Boolean(merged.restoreStoreSettings);
 
   return hasAny ? merged : undefined;
 }
@@ -1794,6 +2061,22 @@ export async function revertActionUndo(
   if (deletedProdIds.length > 0) {
     const idSet = new Set(deletedProdIds);
     ctx.setProducts((prev) => prev.filter((p) => !idSet.has(p.id)));
+  }
+
+  // 9. Restore store settings snapshot if modified
+  if (undo.restoreStoreSettings) {
+    let settingsRestored = true;
+    if (dbReady) {
+      settingsRestored = await supabaseService.saveSettings(undo.restoreStoreSettings);
+    }
+    if (settingsRestored) {
+      if (ctx.onUpdateStoreSettings) {
+        await ctx.onUpdateStoreSettings(undo.restoreStoreSettings);
+      }
+      succeededOps++;
+    } else {
+      failedOps++;
+    }
   }
 
   if (failedOps > 0 && succeededOps === 0) {

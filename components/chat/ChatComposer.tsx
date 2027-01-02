@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Plus, Paperclip, X, Sparkles, Mic, Square, Trash2 } from 'lucide-react';
+import { ArrowUp, Plus, Paperclip, X, Sparkles, Mic, Square, Trash2, Globe, Database } from 'lucide-react';
 import { notify } from '@/components/Feedback';
+import type { WebSearchMode } from '@/types/business';
 
 interface ChatComposerProps {
   message: string;
@@ -11,6 +12,8 @@ interface ChatComposerProps {
   isAuthenticated: boolean;
   attachedFile: File | null;
   attachedFilePreview: string | null;
+  webSearchMode?: WebSearchMode;
+  onWebSearchModeChange?: (mode: WebSearchMode) => void;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onMessageChange: (value: string) => void;
@@ -31,6 +34,8 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   isAuthenticated,
   attachedFile,
   attachedFilePreview,
+  webSearchMode = 'auto',
+  onWebSearchModeChange,
   fileInputRef,
   textareaRef,
   onMessageChange,
@@ -338,17 +343,68 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
 
         {!isRecording && (
           <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 disabled={isLoading}
                 onClick={handleOpenFilePicker}
-                className="w-9 h-9 rounded-full transition-colors flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:outline-none"
+                className="w-9 h-9 rounded-full transition-colors flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:outline-none shrink-0"
                 title="Anexar foto, PDF, Excel, CSV ou TXT"
                 aria-label="Anexar foto, PDF, Excel, CSV ou TXT"
               >
                 <Plus className="w-5 h-5" />
               </button>
+
+              {onWebSearchModeChange && (
+                <div
+                  role="group"
+                  aria-label="Modo de pesquisa da IA"
+                  className="inline-flex items-center rounded-xl border border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-[#232323] p-0.5 text-[11px] font-medium"
+                >
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => onWebSearchModeChange('auto')}
+                    title="Automático: consulta dados internos e pesquisa na Web apenas quando necessário"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${
+                      webSearchMode === 'auto'
+                        ? 'bg-white dark:bg-[#333333] text-[#2563eb] dark:text-[#60a5fa] shadow-2xs font-semibold'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Globe className="w-3 h-3 shrink-0" />
+                    <span>Auto</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => onWebSearchModeChange('always')}
+                    title="Web Ativa: força acesso à pesquisa na Internet para preços e fornecedores"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${
+                      webSearchMode === 'always'
+                        ? 'bg-[#2563eb] text-white shadow-2xs font-semibold'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Globe className="w-3 h-3 shrink-0" />
+                    <span>Web</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() => onWebSearchModeChange('off')}
+                    title="Só Loja: desativa pesquisa na Internet e usa apenas dados internos"
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${
+                      webSearchMode === 'off'
+                        ? 'bg-white dark:bg-[#333333] text-zinc-900 dark:text-white shadow-2xs font-semibold'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    <Database className="w-3 h-3 shrink-0" />
+                    <span className="hidden xs:inline sm:inline">Só Loja</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5">

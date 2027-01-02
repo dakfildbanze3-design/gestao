@@ -7,6 +7,7 @@ import {
   fetchAllRangePages,
   type PaginatedResult,
 } from './paginationHelpers';
+import { isEmailAccountUnconfirmed } from './initHelpers';
 
 export interface UserProfile {
   id: string;
@@ -99,6 +100,119 @@ let currentUserCache: User | null = null;
 let currentUserIdCache: string | null = null;
 let pendingSessionPromise: Promise<Session | null> | null = null;
 let isExplicitSignOut = false;
+let isCompletingSignupVerification = false;
+
+const PENDING_SIGNUP_AVATAR_PREFIX = 'pending_signup_avatar:';
+
+function savePendingSignupAvatar(email: string, dataUrl: string) {
+  if (typeof window === 'undefined' || !email || !dataUrl.startsWith('data:image/')) return;
+  try {
+    localStorage.setItem(`${PENDING_SIGNUP_AVATAR_PREFIX}${email.trim().toLowerCase()}`, dataUrl);
+  } catch {
+    // Ignore storage quota errors for optional avatar
+  }
+}
+
+function consumePendingSignupAvatar(email?: string | null): string | null {
+  if (typeof window === 'undefined' || !email) return null;
+  const key = `${PENDING_SIGNUP_AVATAR_PREFIX}${email.trim().toLowerCase()}`;
+  try {
+    const val = localStorage.getItem(key);
+    if (val) localStorage.removeItem(key);
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+function getEmailConfirmRedirectUrl(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return `${window.location.origin}/entrar?confirmed=1`;
+}
+
+export function isUserEmailConfirmationPending(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return isEmailAccountUnconfirmed({
+    provider: user.app_metadata?.provider ?? null,
+    identityProviders: Array.isArray(user.identities)
+      ? user.identities.map((id) => id.provider)
+      : undefined,
+    appPendingFlag: user.user_metadata?.app_email_verification_pending === true,
+    emailConfirmedAt: user.email_confirmed_at ?? null,
+    confirmedAt: (user as { confirmed_at?: string | null }).confirmed_at ?? null,
+  });
+}
+
+async function uploadAvatarAndUpdateProfile(
+  supabase: NonNullable<ReturnType<typeof getSupabaseClient>>,
+  user: User,
+  rawAvatar: string,
+  fullName?: string,
+  businessName?: string
+) {
+  let resolvedAvatarUrl = rawAvatar.startsWith('data:image/') ? '' : rawAvatar;
+  if (rawAvatar.startsWith('data:image/')) {
+    try {
+      const response = await fetch(rawAvatar);
+      const blob = await response.blob();
+      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+      const filePath = `${user.id}/avatar-${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, blob, { upsert: true, contentType: blob.type || 'image/jpeg' });
+      if (!uploadError) {
+        const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+        if (publicData?.publicUrl) {
+          resolvedAvatarUrl = publicData.publicUrl;
+          await supabase.auth.updateUser({ data: { avatar_url: resolvedAvatarUrl } });
+        }
+      }
+    } catch (uploadErr) {
+      console.warn('[AUTH] Falha ao enviar avatar para Storage:', uploadErr);
+    }
+  }
+
+  const effectiveFullName =
+    fullName ??
+    (typeof user.user_metadata?.full_name === 'string' ? user.user_metadata.full_name : '') ??
+    '';
+  const effectiveBusinessName =
+    businessName ??
+    (typeof user.user_metadata?.business_name === 'string' ? user.user_metadata.business_name.trim() : '');
+
+  try {
+    await supabase.from('profiles').upsert({
+      id: user.id,
+      full_name: effectiveFullName,
+      business_name: effectiveBusinessName || 'Meu Negócio',
+      avatar_url: resolvedAvatarUrl || undefined,
+      email: user.email,
+      updated_at: new Date().toISOString(),
+    });
+  } catch (profileErr) {
+    console.warn('Profiles table upsert error:', profileErr);
+  }
+
+  if (effectiveBusinessName) {
+    try {
+      const { error: settingsErr } = await supabase.from('settings').upsert(
+        {
+          user_id: user.id,
+          store_name: effectiveBusinessName,
+          currency: 'MT (Meticais)',
+          tax_rate: 0,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' }
+      );
+      if (settingsErr) {
+        console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr.message);
+      }
+    } catch (settingsErr) {
+      console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
+    }
+  }
+}
 
 function isSessionFresh(session: Session | null): session is Session {
   if (!session?.access_token || !session.user) return false;
@@ -133,7 +247,7 @@ async function getAuthenticatedUserId(): Promise<string | null> {
         return isSessionFresh(currentSessionCache) ? currentSessionCache : null;
       }
 
-      if (data.session?.user) {
+      if (data.session?.user && !isUserEmailConfirmationPending(data.session.user)) {
         currentSessionCache = data.session;
         currentUserCache = data.session.user;
         currentUserIdCache = data.session.user.id;
@@ -160,6 +274,8 @@ export const supabaseService = {
     return isSupabaseConfigured();
   },
 
+  isUserEmailConfirmationPending,
+
   async getAccessToken(): Promise<string | null> {
     const supabase = getSupabaseClient();
     if (!supabase) return null;
@@ -168,7 +284,7 @@ export const supabaseService = {
       if (error) {
         return isSessionFresh(currentSessionCache) ? currentSessionCache.access_token : null;
       }
-      if (data.session) {
+      if (data.session && !isUserEmailConfirmationPending(data.session.user)) {
         currentSessionCache = data.session;
         currentUserCache = data.session.user;
         currentUserIdCache = data.session.user.id;
@@ -183,27 +299,78 @@ export const supabaseService = {
     }
   },
 
+  async completePendingSignupAssets(user?: User | null): Promise<void> {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user?.email) return;
+    const pendingAvatar = consumePendingSignupAvatar(user.email);
+    if (pendingAvatar) {
+      await uploadAvatarAndUpdateProfile(supabase, user, pendingAvatar);
+    }
+  },
+
+  async completeEmailLinkConfirmation(user?: User | null): Promise<User | null> {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user) return user ?? null;
+
+    let resolvedUser: User = user;
+    if (user.user_metadata?.app_email_verification_pending === true) {
+      const { data } = await supabase.auth.updateUser({
+        data: { app_email_verification_pending: false },
+      });
+      if (data?.user) {
+        resolvedUser = data.user;
+      }
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    if (sessionData?.session && !isUserEmailConfirmationPending(resolvedUser)) {
+      isExplicitSignOut = false;
+      currentSessionCache = sessionData.session;
+      currentUserCache = resolvedUser;
+      currentUserIdCache = resolvedUser.id;
+    }
+
+    await this.completePendingSignupAssets(resolvedUser);
+    return resolvedUser;
+  },
+
   // AUTHENTICATION
   async signUpWithPassword(
     email: string,
     password: string,
     metadata?: { full_name?: string; avatar_url?: string; business_name?: string }
-  ): Promise<{ success: boolean; message: string; needsEmailConfirmation?: boolean }> {
+  ): Promise<{
+    success: boolean;
+    message: string;
+    needsEmailConfirmation?: boolean;
+    confirmationMethod?: 'signup' | 'otp';
+  }> {
     const supabase = getSupabaseClient();
     if (!supabase) {
       return { success: false, message: 'Supabase não configurado. Por favor, configure o Supabase para utilizar autenticação real.' };
     }
+
+    isCompletingSignupVerification = true;
     try {
       const rawAvatar = metadata?.avatar_url || '';
       const isDataUrl = rawAvatar.startsWith('data:image/');
       const initialAvatarUrl = isDataUrl ? '' : rawAvatar;
       const businessName = metadata?.business_name?.trim() || '';
+      const normalizedEmail = email.trim();
+
+      if (typeof window !== 'undefined' && businessName) {
+        try {
+          localStorage.setItem('business_store_name', businessName);
+        } catch {
+          // ignore
+        }
+      }
 
       const { data, error } = await supabase.auth.signUp({
-        email,
+        email: normalizedEmail,
         password,
         options: {
-          emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/painel` : undefined,
+          emailRedirectTo: getEmailConfirmRedirectUrl(),
           data: {
             full_name: metadata?.full_name || '',
             name: metadata?.full_name || '',
@@ -223,74 +390,168 @@ export const supabaseService = {
 
       if (data.user) {
         const activeSession = data.session ?? null;
+        const emailAlreadyConfirmedByServer = Boolean(
+          data.user.email_confirmed_at || (data.user as { confirmed_at?: string | null }).confirmed_at
+        );
 
-        if (!activeSession) {
+        // Case 1: Supabase "Confirm email" is ON (no session returned, or user not yet confirmed)
+        if (!activeSession || !emailAlreadyConfirmedByServer) {
+          if (isDataUrl) {
+            savePendingSignupAvatar(normalizedEmail, rawAvatar);
+          }
+          if (activeSession) {
+            isExplicitSignOut = true;
+            currentSessionCache = null;
+            currentUserCache = null;
+            currentUserIdCache = null;
+            await supabase.auth.signOut().catch(() => null);
+          }
           return {
             success: true,
             needsEmailConfirmation: true,
-            message: 'Conta criada! Enviámos um link de confirmação para o seu e-mail. Confirme a caixa de entrada e depois faça login.',
+            confirmationMethod: 'signup',
+            message:
+              'Conta criada! Enviámos um e-mail de confirmação para a sua caixa de entrada. Confirme o seu e-mail antes de entrar.',
           };
         }
 
-        let resolvedAvatarUrl = initialAvatarUrl;
-        if (isDataUrl) {
-          try {
-            const response = await fetch(rawAvatar);
-            const blob = await response.blob();
-            const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
-            const filePath = `${data.user.id}/avatar-${Date.now()}.${ext}`;
-            const { error: uploadError } = await supabase.storage
-              .from('avatars')
-              .upload(filePath, blob, { upsert: true, contentType: blob.type || 'image/jpeg' });
-            if (!uploadError) {
-              const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(filePath);
-              if (publicData?.publicUrl) {
-                resolvedAvatarUrl = publicData.publicUrl;
-                await supabase.auth.updateUser({ data: { avatar_url: resolvedAvatarUrl } });
-              }
-            }
-          } catch (uploadErr) {
-            console.warn('[AUTH] Falha ao enviar avatar para Storage:', uploadErr);
-          }
+        // Case 2: Supabase returned a confirmed session directly on signUp (Confirm email disabled in project settings).
+        // Still enforce real email verification via Supabase OTP/Magic Link before granting workspace access.
+        await uploadAvatarAndUpdateProfile(
+          supabase,
+          data.user,
+          rawAvatar,
+          metadata?.full_name || '',
+          businessName
+        );
+
+        await supabase.auth.updateUser({
+          data: { app_email_verification_pending: true },
+        });
+
+        isExplicitSignOut = true;
+        currentSessionCache = null;
+        currentUserCache = null;
+        currentUserIdCache = null;
+        await supabase.auth.signOut().catch(() => null);
+
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          email: normalizedEmail,
+          options: {
+            shouldCreateUser: false,
+            emailRedirectTo: getEmailConfirmRedirectUrl(),
+          },
+        });
+
+        if (otpError) {
+          return {
+            success: true,
+            needsEmailConfirmation: true,
+            confirmationMethod: 'otp',
+            message:
+              'Conta criada, mas não foi possível enviar o e-mail de confirmação automaticamente. Clique em "Reenviar e-mail" abaixo.',
+          };
         }
 
-        try {
-          await supabase.from('profiles').upsert({
-            id: data.user.id,
-            full_name: metadata?.full_name || '',
-            business_name: businessName || 'Meu Negócio',
-            avatar_url: resolvedAvatarUrl,
-            email,
-            updated_at: new Date().toISOString(),
-          });
-        } catch (profileErr) {
-          console.warn('Profiles table upsert error:', profileErr);
-        }
-
-        if (businessName) {
-          try {
-            const { error: settingsErr } = await supabase.from('settings').upsert(
-              {
-                user_id: data.user.id,
-                store_name: businessName,
-                currency: 'MT (Meticais)',
-                tax_rate: 0,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'user_id' }
-            );
-            if (settingsErr) {
-              console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr.message);
-            }
-          } catch (settingsErr) {
-            console.warn('[AUTH] Erro ao salvar nome da loja inicial:', settingsErr);
-          }
-        }
+        return {
+          success: true,
+          needsEmailConfirmation: true,
+          confirmationMethod: 'otp',
+          message:
+            'Conta criada! Enviámos um link e código de confirmação para o seu e-mail. Confirme antes de entrar no painel.',
+        };
       }
 
-      return { success: true, message: 'Conta criada e configurada com sucesso!' };
+      return {
+        success: true,
+        needsEmailConfirmation: true,
+        confirmationMethod: 'signup',
+        message: 'Conta criada! Confirme o seu e-mail para continuar.',
+      };
     } catch (err: unknown) {
       return { success: false, message: getErrorMessage(err, 'Erro ao criar conta.') };
+    } finally {
+      isCompletingSignupVerification = false;
+    }
+  },
+
+  async resendSignupConfirmation(
+    email: string,
+    method: 'signup' | 'otp' = 'signup'
+  ): Promise<{ success: boolean; message: string }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return { success: false, message: 'Supabase não configurado.' };
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail) return { success: false, message: 'Informe um e-mail válido.' };
+
+    try {
+      if (method === 'otp') {
+        const { error } = await supabase.auth.signInWithOtp({
+          email: normalizedEmail,
+          options: {
+            shouldCreateUser: false,
+            emailRedirectTo: getEmailConfirmRedirectUrl(),
+          },
+        });
+        if (error) return { success: false, message: error.message };
+      } else {
+        const { error } = await supabase.auth.resend({
+          type: 'signup',
+          email: normalizedEmail,
+          options: {
+            emailRedirectTo: getEmailConfirmRedirectUrl(),
+          },
+        });
+        if (error) return { success: false, message: error.message };
+      }
+      return {
+        success: true,
+        message: 'Novo e-mail de confirmação enviado! Verifique a sua caixa de entrada e a pasta de spam.',
+      };
+    } catch (err: unknown) {
+      return { success: false, message: getErrorMessage(err, 'Erro ao reenviar confirmação.') };
+    }
+  },
+
+  async verifyEmailConfirmationCode(
+    email: string,
+    token: string,
+    method: 'signup' | 'otp' = 'signup'
+  ): Promise<{ success: boolean; message: string }> {
+    const supabase = getSupabaseClient();
+    if (!supabase) return { success: false, message: 'Supabase não configurado.' };
+    const normalizedEmail = email.trim();
+    const cleanToken = token.trim();
+    if (!normalizedEmail || !cleanToken) {
+      return { success: false, message: 'Informe o e-mail e o código recebido.' };
+    }
+
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email: normalizedEmail,
+        token: cleanToken,
+        type: method === 'otp' ? 'email' : 'signup',
+      });
+
+      if (error) return { success: false, message: error.message };
+
+      if (data.session?.user) {
+        if (data.session.user.user_metadata?.app_email_verification_pending === true) {
+          await supabase.auth.updateUser({
+            data: { app_email_verification_pending: false },
+          });
+        }
+        isExplicitSignOut = false;
+        currentSessionCache = data.session;
+        currentUserCache = data.session.user;
+        currentUserIdCache = data.session.user.id;
+        await this.completePendingSignupAssets(data.session.user);
+        return { success: true, message: 'E-mail confirmado com sucesso! A entrar no painel...' };
+      }
+
+      return { success: true, message: 'E-mail confirmado! Já pode entrar com a sua palavra-passe.' };
+    } catch (err: unknown) {
+      return { success: false, message: getErrorMessage(err, 'Código inválido ou expirado.') };
     }
   },
 
@@ -327,7 +588,15 @@ export const supabaseService = {
     }
   },
 
-  async signInWithPassword(email: string, password: string): Promise<{ success: boolean; message: string }> {
+  async signInWithPassword(
+    email: string,
+    password: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    needsEmailConfirmation?: boolean;
+    confirmationMethod?: 'signup' | 'otp';
+  }> {
     const supabase = getSupabaseClient();
     if (!supabase) {
       return { success: false, message: 'Supabase não configurado. Por favor, configure o Supabase para utilizar autenticação real.' };
@@ -337,12 +606,40 @@ export const supabaseService = {
         email,
         password,
       });
-      if (error) return { success: false, message: error.message };
+      if (error) {
+        if (/email not confirmed/i.test(error.message)) {
+          return {
+            success: false,
+            needsEmailConfirmation: true,
+            confirmationMethod: 'signup',
+            message: 'O seu e-mail ainda não foi confirmado. Verifique a sua caixa de entrada ou reenvie a confirmação.',
+          };
+        }
+        return { success: false, message: error.message };
+      }
+
+      if (data.session?.user && isUserEmailConfirmationPending(data.session.user)) {
+        const method: 'signup' | 'otp' =
+          data.session.user.user_metadata?.app_email_verification_pending === true ? 'otp' : 'signup';
+        isExplicitSignOut = true;
+        currentSessionCache = null;
+        currentUserCache = null;
+        currentUserIdCache = null;
+        await supabase.auth.signOut().catch(() => null);
+        return {
+          success: false,
+          needsEmailConfirmation: true,
+          confirmationMethod: method,
+          message: 'Confirme o seu e-mail antes de entrar no painel.',
+        };
+      }
+
       if (data.session?.user) {
         isExplicitSignOut = false;
         currentSessionCache = data.session;
         currentUserCache = data.session.user;
         currentUserIdCache = data.session.user.id;
+        await this.completePendingSignupAssets(data.session.user);
       }
       return { success: true, message: 'Login efetuado com sucesso!' };
     } catch (err: unknown) {
@@ -409,7 +706,7 @@ export const supabaseService = {
       return null;
     }
 
-    if (currentUserCache) {
+    if (currentUserCache && !isUserEmailConfirmationPending(currentUserCache)) {
       return currentUserCache;
     }
 
@@ -429,11 +726,21 @@ export const supabaseService = {
     }
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (isCompletingSignupVerification) {
+        return;
+      }
+
       if (session?.user) {
-        isExplicitSignOut = false;
-        currentSessionCache = session;
-        currentUserCache = session.user;
-        currentUserIdCache = session.user.id;
+        if (!isUserEmailConfirmationPending(session.user)) {
+          isExplicitSignOut = false;
+          currentSessionCache = session;
+          currentUserCache = session.user;
+          currentUserIdCache = session.user.id;
+        } else {
+          currentSessionCache = null;
+          currentUserCache = null;
+          currentUserIdCache = null;
+        }
         callback(event, session);
       } else if (event === 'SIGNED_OUT' || !session) {
         if (isExplicitSignOut || event === 'SIGNED_OUT' || !isSessionFresh(currentSessionCache)) {
@@ -1073,11 +1380,49 @@ export const supabaseService = {
     }
   },
 
+  async uploadChatImage(dataUrl: string): Promise<string | null> {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    const supabase = getSupabaseClient();
+    if (!supabase) return null;
+    const userId = await getAuthenticatedUserId();
+    if (!userId) return null;
+
+    try {
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+      const filePath = `${userId}/chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, blob, { upsert: false, contentType: blob.type || 'image/jpeg' });
+      if (uploadError) {
+        console.warn('[SUPABASE] Falha ao enviar anexo de chat para Storage:', uploadError.message);
+        return null;
+      }
+      const { data: publicData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+      return publicData?.publicUrl || null;
+    } catch (err) {
+      console.warn('[SUPABASE] Exceção ao enviar imagem do chat:', err);
+      return null;
+    }
+  },
+
   async saveChatSession(session: ChatSession): Promise<boolean> {
     const supabase = getSupabaseClient();
     if (!supabase) return false;
     const userId = await getAuthenticatedUserId();
     if (!userId) return false;
+
+    const compactMessages = (session.messages || []).map((msg) => {
+      if (msg.imagePreview && msg.imagePreview.startsWith('data:') && msg.imagePreview.length > 15000) {
+        return {
+          ...msg,
+          imagePreview: undefined,
+          attachmentLabel: msg.attachmentLabel || 'Imagem anexada',
+        };
+      }
+      return msg;
+    });
 
     try {
       const { error } = await supabase.from('chat_sessions').upsert({
@@ -1086,7 +1431,7 @@ export const supabaseService = {
         title: session.title,
         date: session.date,
         updated_at: session.updatedAt || Date.now(),
-        messages: session.messages,
+        messages: compactMessages,
         summary: session.summary || null,
       });
       return !error;

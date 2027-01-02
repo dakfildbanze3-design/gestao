@@ -18,7 +18,6 @@ import {
   LogOut,
 } from 'lucide-react';
 import { supabaseService, UserProfile } from '@/lib/supabaseService';
-import Image from 'next/image';
 
 interface MenuDrawerProps {
   isOpen: boolean;
@@ -61,14 +60,6 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
     user?.user_metadata?.name ||
     user?.email ||
     'Usuário';
-
-  const avatarUrl =
-    profile?.avatar_url ||
-    user?.user_metadata?.avatar_url ||
-    user?.user_metadata?.picture ||
-    `https://ui-avatars.com/api/?name=${encodeURIComponent(
-      registeredUserName
-    )}&background=2563eb&color=fff&bold=true`;
 
   const handleSelectTab = (tab: ViewTab) => {
     setActiveTab(tab);
@@ -218,19 +209,9 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         </div>
 
         {/* User Profile & Plan */}
-        <div className={`flex items-center gap-2.5 p-2 rounded-xl border ${
+        <div className={`flex items-center gap-2.5 p-2.5 rounded-xl border ${
           isDarkMode ? 'bg-zinc-800 border-zinc-700' : 'bg-white border-gray-200'
         }`}>
-          <div className="w-9 h-9 rounded-full overflow-hidden shrink-0 shadow-sm border border-gray-200 dark:border-zinc-700">
-             <Image
-               src={avatarUrl}
-               alt={registeredUserName}
-               width={36}
-               height={36}
-               className="w-full h-full object-cover"
-               referrerPolicy="no-referrer"
-             />
-          </div>
           <div className="flex-1 min-w-0">
             <p className={`text-xs font-black truncate leading-tight ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>
               {registeredUserName}

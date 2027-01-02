@@ -13,6 +13,8 @@ import {
   ArrowLeft,
   History,
   Trash2,
+  MessageSquare,
+  TrendingUp,
 } from 'lucide-react';
 
 interface ReportsViewProps {
@@ -24,6 +26,7 @@ interface ReportsViewProps {
   currency?: string;
   taxRate?: number;
   onBackToDashboard?: () => void;
+  onOpenChatWithPrompt?: (prompt: string) => void;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
@@ -35,6 +38,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   currency,
   taxRate = 0,
   onBackToDashboard,
+  onOpenChatWithPrompt,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
   const [savedReports, setSavedReports] = useState<AiReportRecord[]>([]);
@@ -121,6 +125,35 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return `${monthName.charAt(0).toUpperCase() + monthName.slice(1)} de ${year}`;
   };
 
+  const monthlyTrend = months
+    .filter((m) => m <= selectedMonth)
+    .slice(0, 6)
+    .reverse()
+    .map((mKey) => {
+      const mTxs = transactions.filter((t) => t.date.startsWith(mKey));
+      const inc = mTxs.filter((t) => t.type === 'income').reduce((a, t) => a + t.amount, 0);
+      const exp = mTxs.filter((t) => t.type === 'expense').reduce((a, t) => a + t.amount, 0);
+      return {
+        monthKey: mKey,
+        monthLabel: formatMonthLabel(mKey),
+        revenue: Number(inc.toFixed(2)),
+        expenses: Number(exp.toFixed(2)),
+        netProfit: Number((inc - exp).toFixed(2)),
+        txCount: mTxs.length,
+      };
+    })
+    .filter((item) => item.txCount > 0 || item.monthKey === selectedMonth);
+
+  const handleOpenInAiChat = () => {
+    if (!onOpenChatWithPrompt) return;
+    const monthLabel = formatMonthLabel(selectedMonth);
+    const reportSnippet = aiReport
+      ? `\n\nResumo do parecer gerado:\n${aiReport.slice(0, 800)}`
+      : '';
+    const prompt = `Analise em detalhe o desempenho de ${monthLabel} da loja "${storeName || 'Gestão de Negócio'}": Receita ${formatMZN(totalIncome, currency)}, Despesas ${formatMZN(totalExpense, currency)}, Lucro líquido ${formatMZN(netProfit, currency)} (margem ${profitMargin.toFixed(1)}%), ${lowStockProducts.length} produtos com estoque crítico, a receber ${formatMZN(pendingReceivables, currency)} e a pagar ${formatMZN(pendingPayables, currency)}. Quais são os 3 ajustes práticos de maior impacto para o próximo mês?${reportSnippet}`;
+    onOpenChatWithPrompt(prompt);
+  };
+
   const handleGenerateAiReport = async () => {
     setLoadingAi(true);
     setAiError(null);
@@ -157,6 +190,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           pendingPayables: pendingPayables.toFixed(2),
           lowStockNames: lowStockProducts.slice(0, 8).map((p) => `${p.name} (${p.quantity})`).join(', '),
           negativeMarginProducts: negativeMarginProducts.slice(0, 8).map((p) => p.name).join(', '),
+          monthlyTrend: monthlyTrend.map((m) => ({
+            monthLabel: m.monthLabel,
+            revenue: m.revenue.toFixed(2),
+            expenses: m.expenses.toFixed(2),
+            netProfit: m.netProfit.toFixed(2),
+          })),
         }),
       });
 
@@ -351,6 +390,40 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </div>
         </div>
 
+        {/* Multi-month Trend Strip */}
+        {monthlyTrend.length >= 2 && (
+          <div className="border border-gray-200 dark:border-zinc-700 rounded-md p-3">
+            <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-2.5 pb-1 border-b border-gray-100 dark:border-zinc-700 flex items-center gap-1.5">
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+              <span>Tendência dos Últimos {monthlyTrend.length} Meses</span>
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              {monthlyTrend.map((m) => (
+                <button
+                  key={m.monthKey}
+                  type="button"
+                  onClick={() => setSelectedMonth(m.monthKey)}
+                  className={`text-left p-2.5 rounded-lg border transition-colors ${
+                    m.monthKey === selectedMonth
+                      ? 'bg-blue-50/70 dark:bg-blue-950/40 border-blue-300 dark:border-blue-800'
+                      : 'bg-gray-50 dark:bg-zinc-700/50 border-gray-200 dark:border-zinc-700 hover:border-blue-300'
+                  }`}
+                >
+                  <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400 truncate">
+                    {m.monthLabel}
+                  </p>
+                  <p className="text-xs font-black text-emerald-600 dark:text-emerald-400 mt-1">
+                    +{formatMZN(m.revenue, currency)}
+                  </p>
+                  <p className={`text-[11px] font-bold ${m.netProfit >= 0 ? 'text-blue-600 dark:text-blue-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                    Lucro: {formatMZN(m.netProfit, currency)}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* AI Executive Assistant Review */}
         <div className="border border-blue-200 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30 rounded-md p-4 flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pb-2 border-b border-blue-100 dark:border-blue-900">
@@ -366,14 +439,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={handleGenerateAiReport}
-              disabled={loadingAi}
-              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm transition-colors print:hidden"
-            >
-              {loadingAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              <span>{aiReport ? 'Atualizar Análise IA' : 'Gerar Análise com IA'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {onOpenChatWithPrompt && (
+                <button
+                  type="button"
+                  onClick={handleOpenInAiChat}
+                  className="flex items-center gap-1.5 bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 text-xs font-bold py-2 px-3 rounded-lg transition-colors"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>Aprofundar na IA</span>
+                </button>
+              )}
+              <button
+                onClick={handleGenerateAiReport}
+                disabled={loadingAi}
+                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-sm transition-colors"
+              >
+                {loadingAi ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                <span>{aiReport ? 'Atualizar Análise IA' : 'Gerar Análise com IA'}</span>
+              </button>
+            </div>
           </div>
 
           {aiError && (

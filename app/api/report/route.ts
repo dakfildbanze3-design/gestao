@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkUserSuspended, logAiUsage, verifyAuthenticatedRequest } from "@/lib/serverAuth";
-import {
-  CANDIDATE_MODELS,
-  checkUserRateLimit,
-  getGeminiClient,
-} from "@/lib/geminiServer";
+import { CANDIDATE_MODELS, getGeminiClient } from "@/lib/geminiServer";
+import { enforceAiQuota } from "@/lib/aiQuotas";
 
 function sanitizeSingleLine(value: unknown, maxLen: number, fallback: string): string {
   if (typeof value !== "string") return fallback;
@@ -47,13 +44,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rateCheck = checkUserRateLimit(auth.user.id, "report", 15, 10 * 60 * 1000);
-    if (!rateCheck.allowed) {
+    const quotaCheck = await enforceAiQuota({
+      supabase: auth.supabase,
+      userId: auth.user.id,
+      scope: "report",
+    });
+    if (!quotaCheck.allowed) {
+      void logAiUsage({ userId: auth.user.id, scope: "report", status: "blocked" });
       return NextResponse.json(
-        { error: `Limite de relatórios atingido. Aguarde ${rateCheck.retryAfterSec}s.` },
+        {
+          error: quotaCheck.message || `Limite de relatórios atingido. Aguarde ${quotaCheck.retryAfterSec}s.`,
+          quota: {
+            reason: quotaCheck.reason,
+            effectivePlan: quotaCheck.effectivePlan,
+            dailyUsed: quotaCheck.dailyUsed,
+            dailyMax: quotaCheck.dailyMax,
+            monthlyUsed: quotaCheck.monthlyUsed,
+            monthlyMax: quotaCheck.monthlyMax,
+          },
+        },
         {
           status: 429,
-          headers: { "Retry-After": String(rateCheck.retryAfterSec) },
+          headers: quotaCheck.headers,
         }
       );
     }
@@ -106,6 +118,25 @@ export async function POST(req: NextRequest) {
     const safeNegativeMargin = sanitizeSingleLine(body.negativeMarginProducts, 300, "");
     const safeLowStockNames = sanitizeSingleLine(body.lowStockNames, 300, "");
 
+    const rawTrend = Array.isArray(body.monthlyTrend) ? body.monthlyTrend.slice(0, 6) : [];
+    const trendLines = rawTrend
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const entry = item as Record<string, unknown>;
+        const label = sanitizeSingleLine(entry.monthLabel, 40, "");
+        const rev = parseFiniteMetric(entry.revenue);
+        const exp = parseFiniteMetric(entry.expenses);
+        const prof = parseFiniteMetric(entry.netProfit);
+        if (!label || rev === null || exp === null || prof === null) return null;
+        return `- ${label}: Receita ${currencySymbol} ${rev} | Despesas ${currencySymbol} ${exp} | Lucro ${currencySymbol} ${prof}`;
+      })
+      .filter((line): line is string => Boolean(line));
+
+    const trendBlock =
+      trendLines.length > 1
+        ? `\n\nEvolução dos Últimos Meses:\n${trendLines.join("\n")}`
+        : "";
+
     const comparisonBlock =
       prevRevenue !== null && prevExpenses !== null && prevNetProfit !== null
         ? `\nComparativo com ${safePrevMonth}:
@@ -132,10 +163,10 @@ Métricas do Mês (em ${currencySymbol}):
 - Patrimônio em Estoque Ativo: ${currencySymbol} ${totalAssetValue}
 - Itens Necessitando Reposição Urgente: ${Math.max(0, Math.round(lowStockItems))} item(ns)
 - Categorias principais: ${safeTopCategories}
-${parsedTaxRate > 0 ? `- Taxa de IVA configurada: ${parsedTaxRate}%` : ""}${comparisonBlock}${riskBlock ? `\n\nIndicadores de Risco e Caixa:\n${riskBlock}` : ""}
+${parsedTaxRate > 0 ? `- Taxa de IVA configurada: ${parsedTaxRate}%` : ""}${comparisonBlock}${trendBlock}${riskBlock ? `\n\nIndicadores de Risco e Caixa:\n${riskBlock}` : ""}
 
 Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis):
-1. Diagnóstico da Saúde Financeira do Mês (incluindo comparação mensal se houver dados)
+1. Diagnóstico da Saúde Financeira do Mês (incluindo tendência dos últimos meses e comparação mensal se houver dados)
 2. Alertas de Reposição, Margens e Cobranças
 3. Plano Prático para o Próximo Mês`;
 
@@ -185,7 +216,7 @@ Forneça uma análise organizada exatamente em 3 seções numeradas (sem emojis)
     }
 
     void logAiUsage({ userId: auth.user.id, scope: "report", model: usedModel, status: "ok" });
-    return NextResponse.json({ reportText: responseText });
+    return NextResponse.json({ reportText: responseText }, { headers: quotaCheck.headers });
   } catch (error: unknown) {
     console.error("Erro na API de relatório:", error);
     return NextResponse.json(

@@ -272,7 +272,7 @@ export async function logAdminAudit(params: {
 
 export async function logAiUsage(params: {
   userId: string;
-  scope: 'chat' | 'report' | 'sheets_ai_map';
+  scope: 'chat' | 'report' | 'sheets_ai_map' | 'web_search';
   model?: string | null;
   status?: 'ok' | 'error' | 'blocked';
 }): Promise<void> {

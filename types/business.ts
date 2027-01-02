@@ -61,6 +61,12 @@ export interface StagedAIAction {
   data: Record<string, unknown>;
 }
 
+export interface StorePrefsSnapshot {
+  storeName: string;
+  currency: string;
+  taxRate: number;
+}
+
 export interface ActionUndoPayload {
   restoreProducts?: Product[];
   deleteProductIds?: string[];
@@ -70,6 +76,7 @@ export interface ActionUndoPayload {
   deleteDebtIds?: string[];
   restoreMyDebts?: MyDebt[];
   deleteMyDebtIds?: string[];
+  restoreStoreSettings?: StorePrefsSnapshot;
 }
 
 export interface ItemExecutionStatus {
@@ -97,3 +104,21 @@ export interface GeneratedSpreadsheetFile {
   rows: Array<Array<string | number>>;
   summary?: string;
 }
+
+export type WebSearchMode = 'auto' | 'always' | 'off';
+
+export interface WebSearchSource {
+  title: string;
+  url: string;
+  domain: string;
+  publishedAt?: string;
+}
+
+export interface WebSearchMeta {
+  mode: WebSearchMode;
+  used: boolean;
+  status: 'used' | 'no_results' | 'failed' | 'quota_exceeded' | 'disabled' | 'not_needed';
+  sources: WebSearchSource[];
+  notice?: string;
+}
+

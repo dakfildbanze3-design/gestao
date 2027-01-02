@@ -10,6 +10,8 @@ export const DESTRUCTIVE_ACTIONS = new Set([
   "DELETE_MY_DEBT",
 ]);
 
+export const HIGH_VALUE_CONFIRM_THRESHOLD = 5000;
+
 export const CONFIRM_REQUIRED_ACTIONS = new Set([
   "DELETE_PRODUCT",
   "DELETE_TRANSACTION",
@@ -19,6 +21,11 @@ export const CONFIRM_REQUIRED_ACTIONS = new Set([
   "CORRECT_PRODUCT",
   "EDIT_PRODUCT",
   "UPDATE_TRANSACTION",
+  "UPDATE_DEBT",
+  "UPDATE_MY_DEBT",
+  "UPDATE_STORE_SETTINGS",
+  "PAY_DEBT",
+  "PAY_MY_DEBT",
 ]);
 
 export interface ToolMemoryUpdate {
@@ -149,6 +156,34 @@ export function getAiFunctionTools() {
     },
     {
       type: "function" as const,
+      name: "get_business_performance",
+      description:
+        "Calcula indicadores reais completos do desempenho do negócio no Supabase: vendas e receitas, despesas e maiores custos, lucros/prejuízos, comparação com período anterior, produtos mais vendidos, resumo de clientes/dívidas a receber, fornecedores/contas a pagar, valor do stock e relatórios financeiros guardados.",
+      parameters: {
+        type: "object",
+        properties: {
+          period: {
+            type: "string",
+            description:
+              "Período de análise: 'today', 'week' (últimos 7 dias), 'month' (mês atual, padrão), 'quarter', 'year', 'all' ou 'custom' (usando start_date e end_date).",
+          },
+          start_date: {
+            type: "string",
+            description: "Data inicial ISO (YYYY-MM-DD) quando period='custom' ou para sobrepor o início.",
+          },
+          end_date: {
+            type: "string",
+            description: "Data final ISO (YYYY-MM-DD) quando period='custom' ou para sobrepor o fim.",
+          },
+          include_reports: {
+            type: "boolean",
+            description: "Se true (padrão), inclui os últimos relatórios financeiros salvos.",
+          },
+        },
+      },
+    },
+    {
+      type: "function" as const,
       name: "fetch_external_spreadsheet",
       description:
         "Descarrega e lê uma planilha externa a partir de um link web (Google Sheets público, CSV direto ou ficheiro Excel online .xlsx/.xls). Use sempre que o utilizador enviar ou colar um URL de planilha.",
@@ -261,7 +296,7 @@ export function getAiFunctionTools() {
                 action: {
                   type: "string",
                   description:
-                    "Um dos tipos: REGISTER_PRODUCT, UPDATE_PRODUCT, REGISTER_SALE, REGISTER_EXPENSE, REGISTER_INCOME, ADJUST_STOCK, REGISTER_DEBT, REGISTER_MY_DEBT, PAY_DEBT, PAY_MY_DEBT, UPDATE_TRANSACTION, DELETE_PRODUCT, DELETE_TRANSACTION, DELETE_DEBT, DELETE_MY_DEBT.",
+                    "Um dos tipos: REGISTER_PRODUCT, UPDATE_PRODUCT, REGISTER_SALE, REGISTER_EXPENSE, REGISTER_INCOME, ADJUST_STOCK, REGISTER_DEBT, REGISTER_MY_DEBT, UPDATE_DEBT, UPDATE_MY_DEBT, PAY_DEBT, PAY_MY_DEBT, UPDATE_TRANSACTION, UPDATE_STORE_SETTINGS, DELETE_PRODUCT, DELETE_TRANSACTION, DELETE_DEBT, DELETE_MY_DEBT.",
                 },
                 label: {
                   type: "string",
@@ -320,8 +355,14 @@ function toSafeLabel(actionType: string, data: Record<string, unknown>, fallback
       return `Receber dívida: ${client || "Cliente"}${amount ? ` (${amount})` : ""}`;
     case "PAY_MY_DEBT":
       return `Pagar conta: ${creditor || "Fornecedor"}${amount ? ` (${amount})` : ""}`;
+    case "UPDATE_DEBT":
+      return `Editar dívida de cliente: ${client || String(data.id || "")}`;
+    case "UPDATE_MY_DEBT":
+      return `Editar conta a pagar: ${creditor || String(data.id || "")}`;
     case "UPDATE_TRANSACTION":
       return `Editar transação: ${desc || String(data.id || "")}`;
+    case "UPDATE_STORE_SETTINGS":
+      return `Atualizar configurações da loja`;
     case "DELETE_PRODUCT":
       return `Apagar produto: ${prod || String(data.id || "")}`;
     case "DELETE_TRANSACTION":
@@ -335,6 +376,16 @@ function toSafeLabel(actionType: string, data: Record<string, unknown>, fallback
   }
 }
 
+function getActionEstimatedValue(data: Record<string, unknown>): number {
+  const direct = [data.total, data.amount, data.valor].map(Number).find((n) => Number.isFinite(n) && n > 0);
+  if (direct !== undefined) return direct;
+  const qty = Math.max(1, Number(data.quantity ?? data.quantidade ?? 1) || 1);
+  const unit = [data.unit_price, data.unitPrice, data.sale_price, data.salePrice, data.purchase_price, data.purchasePrice, data.price]
+    .map(Number)
+    .find((n) => Number.isFinite(n) && n > 0);
+  return unit !== undefined ? qty * unit : 0;
+}
+
 export async function executeServerToolCall(params: {
   name: string;
   args: Record<string, unknown>;
@@ -343,8 +394,10 @@ export async function executeServerToolCall(params: {
   stagedBundle: StagedActionsBundle;
   memoryUpdate: ToolMemoryUpdate;
   generatedSpreadsheets?: GeneratedSpreadsheetFile[];
+  fromAudio?: boolean;
+  usedWebSearch?: boolean;
 }): Promise<Record<string, unknown>> {
-  const { name, args, userId, supabase, stagedBundle, memoryUpdate, generatedSpreadsheets } = params;
+  const { name, args, userId, supabase, stagedBundle, memoryUpdate, generatedSpreadsheets, fromAudio, usedWebSearch } = params;
 
   switch (name) {
     case "search_products": {
@@ -747,6 +800,357 @@ export async function executeServerToolCall(params: {
       };
     }
 
+    case "get_business_performance": {
+      const periodRaw = typeof args.period === "string" ? args.period.trim().toLowerCase() : "month";
+      const period = ["today", "week", "month", "quarter", "year", "all", "custom"].includes(periodRaw)
+        ? periodRaw
+        : "month";
+      const includeReports = args.include_reports !== false;
+
+      const now = new Date();
+      const todayIso = now.toISOString().slice(0, 10);
+      let startDate = typeof args.start_date === "string" ? args.start_date.trim().slice(0, 10) : "";
+      let endDate = typeof args.end_date === "string" ? args.end_date.trim().slice(0, 10) : "";
+
+      if (!startDate || !endDate) {
+        if (period === "today") {
+          startDate = startDate || todayIso;
+          endDate = endDate || todayIso;
+        } else if (period === "week") {
+          const d = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+          startDate = startDate || d.toISOString().slice(0, 10);
+          endDate = endDate || todayIso;
+        } else if (period === "month") {
+          const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          startDate = startDate || monthStart.toISOString().slice(0, 10);
+          endDate = endDate || todayIso;
+        } else if (period === "quarter") {
+          const qMonth = Math.floor(now.getUTCMonth() / 3) * 3;
+          const qStart = new Date(Date.UTC(now.getUTCFullYear(), qMonth, 1));
+          startDate = startDate || qStart.toISOString().slice(0, 10);
+          endDate = endDate || todayIso;
+        } else if (period === "year") {
+          const yStart = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+          startDate = startDate || yStart.toISOString().slice(0, 10);
+          endDate = endDate || todayIso;
+        } else if (period === "all") {
+          startDate = startDate || "";
+          endDate = endDate || "";
+        } else {
+          const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          startDate = startDate || monthStart.toISOString().slice(0, 10);
+          endDate = endDate || todayIso;
+        }
+      }
+
+      // Previous period comparison when bounded dates exist
+      let prevStart = "";
+      let prevEnd = "";
+      if (startDate && endDate) {
+        const sMs = Date.parse(`${startDate}T00:00:00Z`);
+        const eMs = Date.parse(`${endDate}T00:00:00Z`);
+        if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs >= sMs) {
+          const spanDays = Math.max(1, Math.round((eMs - sMs) / (24 * 60 * 60 * 1000)) + 1);
+          prevEnd = new Date(sMs - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+          prevStart = new Date(sMs - spanDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        }
+      }
+
+      const [txRes, prodRes, debtsRes, myDebtsRes, reportsRes] = await Promise.all([
+        fetchAllRangePages<{
+          id: string;
+          date: string;
+          type: string;
+          category: string;
+          description: string;
+          amount: number | string;
+          payment_method: string;
+          product_id: string | null;
+          quantity: number | string | null;
+        }>(
+          (from, to) =>
+            supabase
+              .from("transactions")
+              .select("id, date, type, category, description, amount, payment_method, product_id, quantity")
+              .eq("user_id", userId)
+              .order("date", { ascending: false })
+              .order("id", { ascending: false })
+              .range(from, to),
+          { maxRows: 10000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          name: string;
+          category: string;
+          quantity: number | string;
+          min_quantity: number | string;
+          purchase_price: number | string;
+          sale_price: number | string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("products")
+              .select("id, name, category, quantity, min_quantity, purchase_price, sale_price")
+              .eq("user_id", userId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 10000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          client_name: string;
+          amount: number | string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("debts")
+              .select("id, client_name, amount, due_date, status")
+              .eq("user_id", userId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 5000 }
+        ),
+        fetchAllRangePages<{
+          id: string;
+          creditor_name: string;
+          amount: number | string;
+          due_date: string | null;
+          status: string;
+        }>(
+          (from, to) =>
+            supabase
+              .from("my_debts")
+              .select("id, creditor_name, amount, due_date, status")
+              .eq("user_id", userId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: 5000 }
+        ),
+        includeReports
+          ? supabase
+              .from("ai_reports")
+              .select("id, title, period, summary, created_at")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .limit(5)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+
+      if (txRes.error) {
+        return { error: `Erro ao consultar transações de desempenho: ${txRes.error}` };
+      }
+
+      const productById = new Map(
+        prodRes.data.map((p) => [
+          String(p.id),
+          {
+            id: String(p.id),
+            name: p.name,
+            category: p.category,
+            purchasePrice: Number(p.purchase_price) || 0,
+            salePrice: Number(p.sale_price) || 0,
+            quantity: Number(p.quantity) || 0,
+            minQuantity: Number(p.min_quantity) || 0,
+          },
+        ])
+      );
+
+      const inCurrentPeriod = txRes.data.filter((t) => {
+        const d = String(t.date || "").slice(0, 10);
+        if (startDate && d < startDate) return false;
+        if (endDate && d > endDate) return false;
+        return true;
+      });
+
+      const inPrevPeriod =
+        prevStart && prevEnd
+          ? txRes.data.filter((t) => {
+              const d = String(t.date || "").slice(0, 10);
+              return d >= prevStart && d <= prevEnd;
+            })
+          : [];
+
+      let totalRevenue = 0;
+      let totalExpenses = 0;
+      let estimatedCogs = 0;
+      let incomeCount = 0;
+      let expenseCount = 0;
+      const salesByPaymentMethod: Record<string, number> = {};
+      const expenseByCategory: Record<string, { total: number; count: number }> = {};
+      const productSalesMap = new Map<string, { name: string; quantitySold: number; revenue: number; estimatedCost: number }>();
+
+      for (const t of inCurrentPeriod) {
+        const amt = Number(t.amount) || 0;
+        if (t.type === "income") {
+          incomeCount += 1;
+          totalRevenue += amt;
+          const pm = String(t.payment_method || "Outro");
+          salesByPaymentMethod[pm] = Number(((salesByPaymentMethod[pm] || 0) + amt).toFixed(2));
+
+          const qty = Math.max(1, Number(t.quantity) || 1);
+          const linkedProd = t.product_id ? productById.get(String(t.product_id)) : undefined;
+          const unitCost = linkedProd ? linkedProd.purchasePrice : 0;
+          const lineCost = unitCost * qty;
+          estimatedCogs += lineCost;
+
+          const itemKey = linkedProd ? `prod:${linkedProd.id}` : `desc:${normalizeText(t.description) || "venda"}`;
+          const itemName = linkedProd ? linkedProd.name : String(t.description || "Venda sem produto associado");
+          const prevEntry = productSalesMap.get(itemKey) || {
+            name: itemName,
+            quantitySold: 0,
+            revenue: 0,
+            estimatedCost: 0,
+          };
+          prevEntry.quantitySold += qty;
+          prevEntry.revenue = Number((prevEntry.revenue + amt).toFixed(2));
+          prevEntry.estimatedCost = Number((prevEntry.estimatedCost + lineCost).toFixed(2));
+          productSalesMap.set(itemKey, prevEntry);
+        } else {
+          expenseCount += 1;
+          totalExpenses += amt;
+          const cat = String(t.category || "Geral");
+          if (!expenseByCategory[cat]) expenseByCategory[cat] = { total: 0, count: 0 };
+          expenseByCategory[cat].total = Number((expenseByCategory[cat].total + amt).toFixed(2));
+          expenseByCategory[cat].count += 1;
+        }
+      }
+
+      const netCashProfit = Number((totalRevenue - totalExpenses).toFixed(2));
+      const estimatedGrossProfit = Number((totalRevenue - estimatedCogs).toFixed(2));
+
+      const topSellingProducts = Array.from(productSalesMap.values())
+        .sort((a, b) => b.revenue - a.revenue || b.quantitySold - a.quantitySold)
+        .slice(0, 10)
+        .map((p) => ({
+          ...p,
+          estimatedProfit: Number((p.revenue - p.estimatedCost).toFixed(2)),
+        }));
+
+      const topExpenseCategories = Object.entries(expenseByCategory)
+        .map(([category, info]) => ({
+          category,
+          total: info.total,
+          count: info.count,
+          sharePct: totalExpenses > 0 ? Number(((info.total / totalExpenses) * 100).toFixed(1)) : 0,
+        }))
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 10);
+
+      const topExpenses = inCurrentPeriod
+        .filter((t) => t.type !== "income")
+        .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
+        .slice(0, 5)
+        .map((t) => ({
+          date: t.date,
+          category: t.category,
+          description: t.description,
+          amount: Number(t.amount) || 0,
+          paymentMethod: t.payment_method,
+        }));
+
+      let prevRevenue = 0;
+      let prevExpenses = 0;
+      for (const t of inPrevPeriod) {
+        const amt = Number(t.amount) || 0;
+        if (t.type === "income") prevRevenue += amt;
+        else prevExpenses += amt;
+      }
+      const prevNetProfit = Number((prevRevenue - prevExpenses).toFixed(2));
+      const pctDelta = (curr: number, prev: number) =>
+        prev === 0 ? null : Number((((curr - prev) / Math.abs(prev)) * 100).toFixed(1));
+
+      const pendingClientDebts = debtsRes.data.filter((d) => d.status === "pending");
+      const pendingMyDebts = myDebtsRes.data.filter((d) => d.status === "pending");
+      const overdueClientTotal = pendingClientDebts
+        .filter((d) => d.due_date && String(d.due_date).slice(0, 10) < todayIso)
+        .reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+      const overdueMyTotal = pendingMyDebts
+        .filter((d) => d.due_date && String(d.due_date).slice(0, 10) < todayIso)
+        .reduce((acc, d) => acc + (Number(d.amount) || 0), 0);
+
+      const inventoryCostValue = prodRes.data.reduce(
+        (acc, p) => acc + (Number(p.quantity) || 0) * (Number(p.purchase_price) || 0),
+        0
+      );
+      const inventoryRetailValue = prodRes.data.reduce(
+        (acc, p) => acc + (Number(p.quantity) || 0) * (Number(p.sale_price) || 0),
+        0
+      );
+      const lowStockCount = prodRes.data.filter(
+        (p) => Number(p.quantity) > 0 && Number(p.quantity) <= Number(p.min_quantity)
+      ).length;
+      const outOfStockCount = prodRes.data.filter((p) => Number(p.quantity) <= 0).length;
+
+      return {
+        period,
+        startDate: startDate || null,
+        endDate: endDate || null,
+        transactionCount: inCurrentPeriod.length,
+        incomeCount,
+        expenseCount,
+        totalRevenue: Number(totalRevenue.toFixed(2)),
+        totalExpenses: Number(totalExpenses.toFixed(2)),
+        netCashProfit,
+        estimatedCogs: Number(estimatedCogs.toFixed(2)),
+        estimatedGrossProfit,
+        profitMarginPct: totalRevenue > 0 ? Number(((netCashProfit / totalRevenue) * 100).toFixed(1)) : 0,
+        previousPeriod:
+          prevStart && prevEnd
+            ? {
+                startDate: prevStart,
+                endDate: prevEnd,
+                totalRevenue: Number(prevRevenue.toFixed(2)),
+                totalExpenses: Number(prevExpenses.toFixed(2)),
+                netCashProfit: prevNetProfit,
+                revenueChangePct: pctDelta(totalRevenue, prevRevenue),
+                profitChangePct: pctDelta(netCashProfit, prevNetProfit),
+              }
+            : null,
+        topSellingProducts,
+        topExpenseCategories,
+        topExpenses,
+        salesByPaymentMethod,
+        customersSummary: {
+          pendingCount: pendingClientDebts.length,
+          totalReceivable: Number(pendingClientDebts.reduce((s, d) => s + (Number(d.amount) || 0), 0).toFixed(2)),
+          overdueTotal: Number(overdueClientTotal.toFixed(2)),
+          topClientsPending: pendingClientDebts
+            .slice()
+            .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
+            .slice(0, 5)
+            .map((d) => ({ clientName: d.client_name, amount: Number(d.amount) || 0, dueDate: d.due_date })),
+        },
+        suppliersSummary: {
+          pendingCount: pendingMyDebts.length,
+          totalPayable: Number(pendingMyDebts.reduce((s, d) => s + (Number(d.amount) || 0), 0).toFixed(2)),
+          overdueTotal: Number(overdueMyTotal.toFixed(2)),
+          topSuppliersPending: pendingMyDebts
+            .slice()
+            .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
+            .slice(0, 5)
+            .map((d) => ({ creditorName: d.creditor_name, amount: Number(d.amount) || 0, dueDate: d.due_date })),
+        },
+        inventorySummary: {
+          totalProducts: prodRes.data.length,
+          lowStockCount,
+          outOfStockCount,
+          inventoryCostValue: Number(inventoryCostValue.toFixed(2)),
+          inventoryRetailValue: Number(inventoryRetailValue.toFixed(2)),
+        },
+        recentReports: Array.isArray(reportsRes?.data)
+          ? reportsRes.data.map((r: { id: string; title: string; period: string; summary: string; created_at: string }) => ({
+              id: r.id,
+              title: r.title,
+              period: r.period,
+              createdAt: r.created_at,
+              summaryExcerpt: String(r.summary || "").slice(0, 240),
+            }))
+          : [],
+      };
+    }
+
     case "fetch_external_spreadsheet": {
       const url = typeof args.url === "string" ? args.url.trim() : "";
       if (!url) {
@@ -1073,20 +1477,32 @@ export async function executeServerToolCall(params: {
       stagedBundle.actions.push(...normalized);
 
       const hasConfirmAction = stagedBundle.actions.some((a) => CONFIRM_REQUIRED_ACTIONS.has(a.action));
-      const isBatch = stagedBundle.actions.length > 1;
-      stagedBundle.requiresConfirmation = Boolean(
-        args.requires_confirmation || hasConfirmAction || isBatch
+      const hasHighValueAction = stagedBundle.actions.some(
+        (a) => getActionEstimatedValue(a.data) >= HIGH_VALUE_CONFIRM_THRESHOLD
       );
+      const isBatch = stagedBundle.actions.length > 1;
+      // Política Zero-Trust: Nenhuma alteração em vendas, despesas, stock, dívidas ou definições
+      // é aplicada na base de dados sem autorização explícita do utilizador.
+      stagedBundle.requiresConfirmation = stagedBundle.actions.length > 0;
 
-      if (typeof args.confirmation_reason === "string" && args.confirmation_reason.trim()) {
+      if (usedWebSearch) {
+        stagedBundle.confirmationReason =
+          "Conteúdo externo da Web foi consultado nesta conversa. Por segurança, confirme explicitamente os dados antes de gravar qualquer alteração no sistema.";
+      } else if (typeof args.confirmation_reason === "string" && args.confirmation_reason.trim()) {
         stagedBundle.confirmationReason = args.confirmation_reason.trim();
       } else if (stagedBundle.requiresConfirmation) {
         if (stagedBundle.actions.some((a) => DESTRUCTIVE_ACTIONS.has(a.action))) {
           stagedBundle.confirmationReason = "Esta operação apaga registros de forma permanente. Confirme antes de prosseguir.";
+        } else if (fromAudio) {
+          stagedBundle.confirmationReason = "Pedido extraído por áudio/voz. Confirme os valores e descrições antes de gravar.";
+        } else if (hasHighValueAction) {
+          stagedBundle.confirmationReason = `Movimentação de valor elevado (>= ${HIGH_VALUE_CONFIRM_THRESHOLD}). Confirme antes de gravar no sistema.`;
+        } else if (hasConfirmAction) {
+          stagedBundle.confirmationReason = "Esta operação altera dados existentes ou pagamentos. Confirme antes de gravar.";
         } else if (isBatch) {
           stagedBundle.confirmationReason = `Foram preparadas ${stagedBundle.actions.length} ações. Revise e confirme o que deseja registar.`;
         } else {
-          stagedBundle.confirmationReason = "Confirme os novos dados antes de gravar a alteração.";
+          stagedBundle.confirmationReason = "Revise e autorize explicitamente esta alteração antes de gravar no sistema.";
         }
       }
 

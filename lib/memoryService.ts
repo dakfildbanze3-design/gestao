@@ -3,6 +3,7 @@ import type {
   GeneratedSpreadsheetFile,
   ItemExecutionStatus,
   StagedAIAction,
+  WebSearchMeta,
 } from '@/types/business';
 
 export interface ChatMessage {
@@ -20,6 +21,7 @@ export interface ChatMessage {
   undoPayload?: ActionUndoPayload;
   undoStatus?: 'available' | 'reverting' | 'reverted';
   generatedSpreadsheets?: GeneratedSpreadsheetFile[];
+  webSearch?: WebSearchMeta;
 }
 
 export interface ChatSession {
@@ -122,13 +124,22 @@ export const summarizeConversationHistory = (messages: ChatMessage[]): {
   const olderMessages = messages.slice(0, messages.length - 8);
   const recentMessages = messages.slice(messages.length - 8);
 
-  // Generate a concise bulleted summary of older dialogue points
-  const summaryText = olderMessages
-    .map((m) => `${m.role === 'user' ? 'Utilizador' : 'IA'}: ${m.text.substring(0, 100)}`)
-    .join('\n');
+  const lines: string[] = [];
+  for (const m of olderMessages) {
+    const normalized = (m.text || '').replace(/\s+/g, ' ').trim();
+    const snippet = normalized.length > 220 ? `${normalized.slice(0, 217)}...` : normalized;
+    const actionTag =
+      m.pendingActions && m.pendingActions.length > 0
+        ? ` [Ações: ${m.pendingActions.map((a) => a.action).slice(0, 4).join(', ')} (${m.actionsStatus || 'staged'})]`
+        : '';
+    if (snippet || actionTag) {
+      lines.push(`${m.role === 'user' ? 'Utilizador' : 'IA'}: ${snippet}${actionTag}`);
+    }
+  }
 
+  const combined = `RESUMO DO HISTÓRICO ANTERIOR DA CONVERSA:\n${lines.join('\n')}`;
   return {
     recentMessages,
-    summaryText: `RESUMO DO HISTÓRICO ANTERIOR DA CONVERSA:\n${summaryText}`,
+    summaryText: combined.length > 2400 ? `${combined.slice(0, 2397)}...` : combined,
   };
 };
